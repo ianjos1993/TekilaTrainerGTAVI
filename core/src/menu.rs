@@ -747,18 +747,33 @@ fn bring_nearest_vehicle(g: &Game, ped: u64, p: [f32; 3], f: [f32; 2]) -> String
 }
 
 pub(crate) fn run_action(g: &Game, i: usize) -> String {
-    if i == 98 {
-        return crate::lang::step(true);
-    }
-    if i == 234 {
-        crate::dashboard::MODERN_UI.store(true, Ordering::Relaxed);
-        crate::dashboard::on_open();
-        return tr("Modern dashboard (Mouse)").into();
+    match i {
+        98 => return crate::lang::step(true),
+        42 => {
+            let c = (CORNER.load(Ordering::Relaxed) + 1) % 4;
+            CORNER.store(c, Ordering::Relaxed);
+            return format!("{}: {}", tr("Menu"), tr(CORNERS[c]));
+        }
+        43 => return crate::toggles::cycle_fly(),
+        46 => return crate::people::cycle_count(),
+        55 => return crate::esp::cycle(),
+        56 => return crate::esp::cycle_range(),
+        64 => return quick_pick(true),
+        66 => return crate::people::cycle_guard_count(),
+        92 => return format!("{}: {}", tr("open the menu"), key_name(next_key(&KEY_OPEN, &KEY_ACT))),
+        93 => return format!("{}: {}", tr("act on a prompt"), key_name(next_key(&KEY_ACT, &KEY_OPEN))),
+        99 => return format!("{}: {}", tr(ROOT[99]), crate::hotkey::step_pad(true)),
+        t @ (105 | 106) => return crate::toggles::cycle_level(t - 105),
+        143 => return crate::toggles::step_vignette(true),
+        234 => {
+            crate::dashboard::MODERN_UI.store(true, Ordering::Relaxed);
+            crate::dashboard::on_open();
+            return tr("Modern dashboard (Mouse)").into();
+        }
+        _ => {}
     }
     let Some((ped, p, f)) = me(g) else { return tr("no player").into() };
     match i {
-        t @ (105 | 106) => crate::toggles::cycle_level(t - 105),
-        143 => crate::toggles::step_vignette(true),
         226..=228 => crate::body::training_adjust(i - 226, 1),
         229 => crate::people::refill_ammo_only(g),
         230 => crate::people::change_nearby_clothes(g, true),
@@ -791,7 +806,6 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             None => tr("get in or next to a car first").into(),
         },
         41 => crate::toggles::next_weather(),
-        43 => crate::toggles::cycle_fly(),
         83 => crate::jiggle::cycle(g, 0),
         84 => crate::jiggle::cycle(g, 1),
         94..=96 => crate::body::step(i - 94, true),
@@ -818,9 +832,6 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             }
             request_unload()
         }
-        92 => format!("{}: {}", tr("open the menu"), key_name(next_key(&KEY_OPEN, &KEY_ACT))),
-        93 => format!("{}: {}", tr("act on a prompt"), key_name(next_key(&KEY_ACT, &KEY_OPEN))),
-        99 => format!("{}: {}", tr(ROOT[99]), crate::hotkey::step_pad(true)),
         89 => (0..crate::people::SAVED_COUNT).map(crate::people::saved_label).collect::<Vec<_>>().join(" | "),
         67 => crate::car::engine(),
         68 => crate::car::lights(),
@@ -844,26 +855,21 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         60 if crate::outfit::active() => tr("Your outfit is already removed").into(),
         60 => crate::outfit::toggle(g),
         61 => crate::outfit::toggle_guards(g),
-        46 => crate::people::cycle_count(),
         47 => crate::people::bodyguards(g),
-        66 => crate::people::cycle_guard_count(),
         48 => crate::people::dismiss(g),
         49 => crate::people::give_weapons(g),
         51 => crate::character::armour(g),
-        52 => crate::wanted::next_crime_tier(),
+        52 => {
+            let s = crate::wanted::next_crime_tier();
+            HERE.lock().unwrap().crime = crate::wanted::CRIME_LOCK.load(Ordering::Relaxed);
+            s
+        }
         53 => match crate::spawn::route_end(&crate::spawn::MISSION_GPS_SLOTS) {
             Some([x, y, _]) => teleport_xy(g, ped, x, y, tr("the mission objective")),
             None => tr("no mission route on the GPS").into(),
         },
         54 => crate::people::act_on_nearby(g),
-        55 => crate::esp::cycle(),
-        56 => crate::esp::cycle_range(),
         62 => crate::mission::skip(),
-        42 => {
-            let c = (CORNER.load(Ordering::Relaxed) + 1) % 4;
-            CORNER.store(c, Ordering::Relaxed);
-            format!("{}: {}", tr("Menu"), tr(CORNERS[c]))
-        }
         3 => bring_nearest_vehicle(g, ped, p, f),
         23 => crate::wanted::clear_all(),
         24 => {
@@ -948,7 +954,6 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             let n = crate::wallet::fill_amount();
             if crate::spawn::give_cash(g, ped, n) { tr("wallet: +${n}").replacen("{n}", &n.to_string(), 1) } else { tr("the wallet is already full").into() }
         }
-        64 => quick_pick(true),
         90 if !crate::outfit::active() => tr("you are dressed").into(),
         90 => crate::outfit::toggle(g),
         36..=39 => {
@@ -1130,7 +1135,11 @@ fn slide_back(g: &Game, i: usize) -> String {
         }
         98 => crate::lang::step(false),
         99 => format!("{}: {}", tr(ROOT[99]), crate::hotkey::step_pad(false)),
-        52 => crate::wanted::prev_crime_tier(),
+        52 => {
+            let s = crate::wanted::prev_crime_tier();
+            HERE.lock().unwrap().crime = crate::wanted::CRIME_LOCK.load(Ordering::Relaxed);
+            s
+        }
         31 => time_of_day(g, false),
         12 => dirt_colour(g, false),
         64 => quick_pick(false),
@@ -3775,18 +3784,47 @@ pub(crate) fn action_info_for_dash(id: usize) -> (String, String, Option<(Option
     let r = Row::Action(id);
     let label = row_label(&m, &r);
     let desc = help(&m, &r).to_string();
-    (label, desc, slider(id))
+    // People (105) and Traffic (106) store levels descending [100%, 50%, 25%, 0%];
+    // flip the bar index in the Modern UI so 100% fills the bar and 0% empties it.
+    let sl = slider(id).map(|(at, n)| {
+        if matches!(id, 105 | 106) {
+            (at.map(|v| n.saturating_sub(1).saturating_sub(v)), n)
+        } else {
+            (at, n)
+        }
+    });
+    (label, desc, sl)
 }
 
 pub(crate) fn run_action_from_dash(g: &Game, id: usize) -> String {
-    if id == 203 {
-        return cycle_speed_unit_from_dash();
+    match id {
+        203 => cycle_speed_unit_from_dash(),
+        205 => {
+            close_from_dash();
+            RECORDING.store(true, Ordering::Relaxed);
+            String::new()
+        }
+        206 => reload_theme(),
+        210 => crate::people::scan_npcs(g),
+        213 | 214 => crate::people::repeat_scenario(id == 214),
+        215 => {
+            let on = crate::toggles::toggle_ghost();
+            if on {
+                close_from_dash();
+            }
+            tr(if on { "on" } else { "off" }).into()
+        }
+        216 => tr("Tekila Trainer — based on worldsmith by worldsmithh (GPL-3.0)").into(),
+        217..=222 => crate::people::apply_weapon_kit(g, id - 217),
+        _ => run_action(g, id),
     }
-    run_action(g, id)
 }
 
 pub(crate) fn slide_from_dash(g: &Game, id: usize, forward: bool) -> String {
-    if forward {
+    // People (105) and Traffic (106) store LEVELS = [100%, 50%, 25%, 0%], so
+    // '+' should increase density (prev_level) and '-' should decrease it (cycle_level).
+    let fwd = if matches!(id, 105 | 106) { !forward } else { forward };
+    if fwd {
         run_action(g, id)
     } else {
         slide_back(g, id)
@@ -3886,6 +3924,46 @@ mod tests {
         assert!([43, 105, 106, 143, 41, 55, 56, 46, 66, 83, 84, 52, 31, 12, 64].iter().all(|i| all.contains(i) || *i == 42));
         assert_eq!((step1(0, 4, true), step1(0, 4, false), step1(4, 4, true), step1(1, 4, false), step1(3, 4, false)), (1, 4, 1, 4, 2));
         assert!(slider(29).is_none() && slider(31) == Some((None, HOURS)));
+    }
+
+    #[test]
+    fn every_slider_has_both_plus_and_minus_handlers() {
+        let found: Vec<usize> = (0..300).filter(|&id| slider(id).is_some()).collect();
+        assert_eq!(
+            found,
+            vec![12, 31, 41, 42, 43, 46, 52, 55, 56, 64, 66, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228],
+            "update this test whenever adding/removing a slider so both + and - are verified"
+        );
+        // Verify pure-state sliders work in both directions via slide_back and forward actions.
+        let dummy = Game {
+            base: 0,
+            build: &crate::build::BUILDS[0],
+        };
+        for id in [42, 43, 46, 55, 56, 64, 66, 98, 99, 105, 106, 143] {
+            if id == 64 {
+                // Quick pick starts unset (0) and wraps 1..=N once selected.
+                let _ = slide_from_dash(&dummy, id, true);
+            }
+            let before = slider(id);
+            let plus = slide_from_dash(&dummy, id, true);
+            assert!(!plus.is_empty(), "slider {id} '+' returned empty");
+            assert_ne!(slider(id), before, "slider {id} '+' did not advance");
+            let minus = slide_from_dash(&dummy, id, false);
+            assert!(!minus.is_empty(), "slider {id} '-' returned empty");
+            assert_eq!(slider(id), before, "slider {id} '-' did not return to original");
+        }
+        // Verify People (105) & Traffic (106) dashboard visual bar & direction:
+        // at default 100% (index 0), dashboard bar is full (3/4); '-' decreases to 50% (2/4) and '+' returns to 100% (3/4).
+        for id in [105usize, 106usize] {
+            crate::toggles::set_level(id - 105, 0);
+            assert_eq!(action_info_for_dash(id).2, Some((Some(3), 4)));
+            let minus_msg = slide_from_dash(&dummy, id, false);
+            assert!(minus_msg.contains("50%"), "expected 50% after '-' on {id}, got {minus_msg}");
+            assert_eq!(action_info_for_dash(id).2, Some((Some(2), 4)));
+            let plus_msg = slide_from_dash(&dummy, id, true);
+            assert!(plus_msg.contains("100%"), "expected 100% after '+' on {id}, got {plus_msg}");
+            assert_eq!(action_info_for_dash(id).2, Some((Some(3), 4)));
+        }
     }
 
     #[test]

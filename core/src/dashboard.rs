@@ -829,7 +829,7 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
     }
     // Sidebar footer hint
     texts.push(TextDraw {
-        text: format!("F8 {}  ·  Tekila v1.2.1", if pt { "Fechar" } else { "Close" }),
+        text: format!("F8 {}  ·  Tekila v1.2.2", if pt { "Fechar" } else { "Close" }),
         rect: RECT { left: s(12), top: h - s(28), right: side_w - s(10), bottom: h - s(8) },
         rgb: TEXT_DIM,
         size: 0,
@@ -1235,10 +1235,10 @@ fn draw_feature_row(
     highlight_cta: bool,
 ) {
     let (label, desc, slider) = menu::action_info_for_dash(id);
-    let (title, tail) = menu::row_view_pub(label);
     let hov = hx >= x && hx < x + w && hy >= y && hy < y + h;
 
     if highlight_cta {
+        let (title, _) = menu::row_view_pub(label);
         fill_round_grad(px, bw, bh, x, y, w, h, s(8), if hov { CORAL } else { MAGENTA }, if hov { MAGENTA } else { CORAL });
         texts.push(TextDraw {
             text: title,
@@ -1253,7 +1253,13 @@ fn draw_feature_row(
 
     fill_round_rect(px, bw, bh, x, y, w, h, s(8), if hov { BG_CARD_HOV } else { BG_CARD }, Some(if hov { CYAN } else { BORDER_SUBTLE }));
     if let Some((val, steps)) = slider {
-        let right_w = s(190);
+        // Parse slider labels directly via rsplit_once(": ") so values like "Off" are never
+        // misclassified as a boolean toggle pill.
+        let (title, val_text) = match label.rsplit_once(": ") {
+            Some((t, v)) => (t.to_string(), v.to_string()),
+            None => (label, val.map_or_else(|| "—".into(), |v| format!("{}/{steps}", v + 1))),
+        };
+        let right_w = s(204);
         texts.push(TextDraw {
             text: title,
             rect: RECT { left: x + s(14), top: y, right: x + w - right_w - s(8), bottom: y + h },
@@ -1262,26 +1268,22 @@ fn draw_feature_row(
             align: DT_LEFT,
         });
         // [- button] [value / bar] [+ button]
-        let btn_w = s(28);
-        let btn_h = s(26);
+        let btn_w = s(32);
+        let btn_h = s(28);
         let by = y + (h - btn_h) / 2;
         let bx_minus = x + w - right_w;
         let bx_plus = x + w - s(10) - btn_w;
         let hm = hx >= bx_minus && hx < bx_minus + btn_w && hy >= by && hy < by + btn_h;
         let hp = hx >= bx_plus && hx < bx_plus + btn_w && hy >= by && hy < by + btn_h;
-        fill_round_rect(px, bw, bh, bx_minus, by, btn_w, btn_h, s(5), if hm { MAGENTA } else { BG_PILL }, Some(BORDER_SUBTLE));
-        fill_round_rect(px, bw, bh, bx_plus, by, btn_w, btn_h, s(5), if hp { CYAN } else { BG_PILL }, Some(BORDER_SUBTLE));
+        fill_round_rect(px, bw, bh, bx_minus, by, btn_w, btn_h, s(5), if hm { MAGENTA } else { BG_PILL }, Some(if hm { MAGENTA } else { BORDER_SUBTLE }));
+        fill_round_rect(px, bw, bh, bx_plus, by, btn_w, btn_h, s(5), if hp { CYAN } else { BG_PILL }, Some(if hp { CYAN } else { BORDER_SUBTLE }));
         texts.push(TextDraw { text: "−".into(), rect: RECT { left: bx_minus, top: by, right: bx_minus + btn_w, bottom: by + btn_h }, rgb: TEXT_HI, size: 2, align: DT_CENTER });
-        texts.push(TextDraw { text: "+".into(), rect: RECT { left: bx_plus, top: by, right: bx_plus + btn_w, bottom: by + btn_h }, rgb: TEXT_HI, size: 2, align: DT_CENTER });
+        texts.push(TextDraw { text: "+".into(), rect: RECT { left: bx_plus, top: by, right: bx_plus + btn_w, bottom: by + btn_h }, rgb: if hp { BG_MAIN } else { TEXT_HI }, size: 2, align: DT_CENTER });
         hits.push(HitBox { x: bx_minus, y: by, w: btn_w, h: btn_h, action: HitAction::Cmd(DashCmd::Slide(id, false)), tooltip: desc.clone(), overlay_layer: false });
         hits.push(HitBox { x: bx_plus, y: by, w: btn_w, h: btn_h, action: HitAction::Cmd(DashCmd::Slide(id, true)), tooltip: desc, overlay_layer: false });
 
         let mid_x = bx_minus + btn_w + s(6);
         let mid_w = (bx_plus - s(6) - mid_x).max(s(40));
-        let val_text = match tail {
-            DashTail::Value(v) => v,
-            _ => val.map_or_else(|| "—".into(), |v| format!("{}/{steps}", v + 1)),
-        };
         texts.push(TextDraw {
             text: val_text,
             rect: RECT { left: mid_x, top: y + s(2), right: mid_x + mid_w, bottom: y + h - s(10) },
@@ -1300,7 +1302,11 @@ fn draw_feature_row(
                 fill_round_grad(px, bw, bh, mid_x, bar_y, fw, bar_h, s(2), CYAN, MAGENTA);
             }
         }
-    } else if let DashTail::Toggle(on) = tail {
+        return;
+    }
+
+    let (title, tail) = menu::row_view_pub(label);
+    if let DashTail::Toggle(on) = tail {
         let pw = s(84);
         let ph = s(26);
         texts.push(TextDraw {
