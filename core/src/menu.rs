@@ -759,6 +759,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
     match i {
         t @ (105 | 106) => crate::toggles::cycle_level(t - 105),
         143 => crate::toggles::step_vignette(true),
+        226..=228 => crate::body::training_adjust(i - 226, 1),
         229 => crate::people::refill_ammo_only(g),
         230 => crate::people::change_nearby_clothes(g, true),
         231 => crate::people::change_nearby_clothes(g, false),
@@ -767,7 +768,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         235 => crate::car::turn_left(),
         236 => crate::car::turn_right(),
         t if t == TOGGLE + crate::toggles::JETPACK && !crate::toggles::is_on(crate::toggles::JETPACK) && crate::toggles::in_vehicle() => tr("get out of the car first").into(),
-        k @ TOGGLE.. => format!("{} {}", tr(crate::toggles::NAMES[k - TOGGLE]), if crate::toggles::toggle(k - TOGGLE) { tr("on") } else { tr("off") }),
+        k if k >= TOGGLE && (k - TOGGLE) < crate::toggles::NAMES.len() => format!("{} {}", tr(crate::toggles::NAMES[k - TOGGLE]), if crate::toggles::toggle(k - TOGGLE) { tr("on") } else { tr("off") }),
         40 => match crate::spawn::nearest_vehicle(g, 3.0) {
             Some(v) => {
                 let base = g.base;
