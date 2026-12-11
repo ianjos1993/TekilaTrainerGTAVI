@@ -2786,16 +2786,17 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
 
         let eng_lbl = wide(if pt { "MOTOR" } else { "ENG" });
         let mut rel = RECT {
-            left: (split_x + s(6.0)) as i32,
+            left: (split_x + s(15.0)) as i32,
             top: bot_y + s(5.0).round() as i32,
-            right: (w as f32 - pad_x - s(34.0)) as i32,
+            right: (w as f32 - pad_x - s(32.0)) as i32,
             bottom: bot_y + s(21.0).round() as i32,
         };
         DrawTextW(dc, eng_lbl.as_ptr(), (eng_lbl.len() - 1) as i32, &mut rel, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
 
-        let eng_pct_w = wide(&format!("{eng_pct}%"));
+        let eng_right_s = if cl.engine_on { format!("{eng_pct}%") } else { "OFF".into() };
+        let eng_pct_w = wide(&eng_right_s);
         let mut rep = RECT {
-            left: (split_x + s(32.0)) as i32,
+            left: (split_x + s(40.0)) as i32,
             top: bot_y + s(5.0).round() as i32,
             right: (w as f32 - pad_x) as i32,
             bottom: bot_y + s(21.0).round() as i32,
@@ -2857,6 +2858,8 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         (0x38b6ff, true)
     } else if cl.lights_on {
         (0x00e676, true)
+    } else if cl.lights_auto && cl.engine_on {
+        (0xffd23f, true)
     } else {
         (lamp_off, false)
     };
@@ -2877,14 +2880,16 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
     };
 
     let eng_frac = cl.engine_health.clamp(0.0, 1.0);
-    let (e_c0, e_c1, e_txt_col): (u32, u32, u32) = if cl.engine_health >= 0.65 {
-        (0x00e5ff, 0x00e676, 0x2ee6a6)
+    let (e_c0, e_c1, e_txt_col, e_led_col): (u32, u32, u32, u32) = if !cl.engine_on {
+        (0x4a3b5c, 0x6b4c5e, 0xff9f1c, 0xff4d6d)
+    } else if cl.engine_health >= 0.65 {
+        (0x00e5ff, 0x00e676, 0x2ee6a6, 0x00e676)
     } else if cl.engine_health >= 0.35 {
-        (0xff7b3b, 0xffb020, 0xffb020)
+        (0xff7b3b, 0xffb020, 0xffb020, 0xffb020)
     } else if blink {
-        (0xff1e56, 0xff4d6d, 0xff3b6b)
+        (0xff1e56, 0xff4d6d, 0xff3b6b, 0xff2455)
     } else {
-        (0x99183a, 0xcc2952, 0xff6b8b)
+        (0x99183a, 0xcc2952, 0xff6b8b, 0x7a1630)
     };
 
     let needle = shown / top;
@@ -3102,6 +3107,19 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
                     }
                 }
 
+                // Engine ON/OFF status LED beside "MOTOR"
+                let mlx = split_x + s(9.5);
+                let mly = bot_y as f32 + s(13.0);
+                let m_dist = (px_f - mlx).hypot(py_f - mly);
+                let m_glow = (1.0 - m_dist / s(7.5)).clamp(0.0, 1.0);
+                if m_glow > 0.0 {
+                    over(e_led_col, m_glow * m_glow * 0.40);
+                }
+                let m_dot = (s(2.8) + 0.5 - m_dist).clamp(0.0, 1.0);
+                if m_dot > 0.0 {
+                    over(e_led_col, m_dot);
+                }
+
                 // Engine health bar track & fill
                 let et_l = split_x + s(6.0);
                 let et_r = w as f32 - pad_x;
@@ -3123,7 +3141,7 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
                 if tc > 0.0 {
                     let txt_col = if px_f < split_x {
                         if px_f > pad_x + s(58.0) { f_txt_col } else { 0xf4f0ff }
-                    } else if px_f > split_x + s(46.0) {
+                    } else if px_f > split_x + s(54.0) {
                         e_txt_col
                     } else {
                         0xf4f0ff

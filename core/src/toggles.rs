@@ -151,7 +151,7 @@ static TOP_SPEED: AtomicU32 = AtomicU32::new(0);
 pub static FUEL_FRAC: AtomicU32 = AtomicU32::new(0x7fc0_0000);
 static ENGINE_HEALTH: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0f32 (normalized 0.0..=1.0)
 static TANK_HEALTH: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0f32 (normalized 0.0..=1.0)
-// bit0=engine_on, bit1=door_open, bit2=ind_left, bit3=ind_right, bit4=lights_on, bit5=high_beam, bit6=live_signals_ok
+// bit0=engine_on, bit1=door_open, bit2=ind_left, bit3=ind_right, bit4=lights_on, bit5=high_beam, bit6=live_signals_ok, bit7=lights_auto
 static CLUSTER_FLAGS: AtomicU32 = AtomicU32::new(1);
 static LAST_CAR_HANDLE: AtomicU64 = AtomicU64::new(0);
 static GAME_FIRST_PERSON: AtomicBool = AtomicBool::new(false);
@@ -159,6 +159,7 @@ const IS_VEHICLE_ENGINE_ON: u64 = 0xD336_13CF_E552_CF8A;
 const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = 0x098A_5D55_219F_EBD4;
 const IS_VEHICLE_INDICATOR_LIGHT_ON: u64 = 0x7210_8D97_7846_C5D0;
 const IS_VEHICLE_LIGHT_ON: u64 = 0x67AB_7A08_3869_3A63;
+const GET_VEHICLE_LIGHT_MODE: u64 = 0x869C_1F48_18C6_90F1;
 const LIGHT_KEY_HEADLIGHTS: u64 = 0xC6A2_C4F2;
 const LIGHT_KEY_HIGH_BEAM: u64 = 0xE3A0_BAC9;
 
@@ -481,6 +482,7 @@ pub struct ClusterState {
     pub ind_left: bool,
     pub ind_right: bool,
     pub hazards: bool,
+    pub lights_auto: bool,
     pub lights_on: bool,
     pub high_beam: bool,
     pub nitrous: bool,
@@ -489,20 +491,23 @@ pub struct ClusterState {
 pub fn cluster() -> ClusterState {
     let flags = CLUSTER_FLAGS.load(Ordering::Relaxed);
     let live_ok = (flags & (1 << 6)) != 0;
-    let (ind_left, ind_right, hazards, lights_on, high_beam) = if live_ok {
+    let (ind_left, ind_right, hazards, lights_auto, lights_on, high_beam) = if live_ok {
         let l = (flags & (1 << 2)) != 0;
         let r = (flags & (1 << 3)) != 0;
+        let auto = (flags & (1 << 7)) != 0;
         let hi = (flags & (1 << 5)) != 0;
         let lo = hi || (flags & (1 << 4)) != 0;
-        (l, r, l && r, lo, hi)
+        (l, r, l && r, auto, lo, hi)
     } else {
         let h = crate::car::HAZARDS.load(Ordering::Relaxed);
         let hi = crate::car::HIGH_BEAM.load(Ordering::Relaxed);
+        let mode = crate::car::LIGHT.load(Ordering::Relaxed);
         (
             h || crate::car::IND_LEFT.load(Ordering::Relaxed),
             h || crate::car::IND_RIGHT.load(Ordering::Relaxed),
             h,
-            hi || crate::car::LIGHT.load(Ordering::Relaxed) == 1,
+            mode == 0,
+            hi || mode == 1,
             hi,
         )
     };
@@ -516,6 +521,7 @@ pub fn cluster() -> ClusterState {
         ind_left,
         ind_right,
         hazards,
+        lights_auto,
         lights_on,
         high_beam,
         nitrous: is_on(NITROUS),
@@ -672,11 +678,13 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
                 });
                 let live_l = native(IS_VEHICLE_INDICATOR_LIGHT_ON, &[car[0], car[1], 1]).map(|r| r[0] & 0xff != 0);
                 let live_r = native(IS_VEHICLE_INDICATOR_LIGHT_ON, &[car[0], car[1], 0]).map(|r| r[0] & 0xff != 0);
+                let live_mode = native(GET_VEHICLE_LIGHT_MODE, &car).map(|r| (r[0] as u32) & 7);
                 let live_lo = native(IS_VEHICLE_LIGHT_ON, &[car[0], car[1], LIGHT_KEY_HEADLIGHTS]).map(|r| r[0] & 0xff != 0);
                 let live_hi = native(IS_VEHICLE_LIGHT_ON, &[car[0], car[1], LIGHT_KEY_HIGH_BEAM]).map(|r| r[0] & 0xff != 0);
-                let live_ok = live_l.is_some() || live_r.is_some() || live_lo.is_some() || live_hi.is_some();
+                let live_ok = live_l.is_some() || live_r.is_some() || live_lo.is_some() || live_hi.is_some() || live_mode.is_some();
                 let ind_l = live_l.unwrap_or_else(|| crate::car::HAZARDS.load(Ordering::Relaxed) || crate::car::IND_LEFT.load(Ordering::Relaxed));
                 let ind_r = live_r.unwrap_or_else(|| crate::car::HAZARDS.load(Ordering::Relaxed) || crate::car::IND_RIGHT.load(Ordering::Relaxed));
+                let auto_lights = live_mode.map(|m| m == 0).unwrap_or_else(|| crate::car::LIGHT.load(Ordering::Relaxed) == 0);
                 let hi = live_hi.unwrap_or_else(|| crate::car::HIGH_BEAM.load(Ordering::Relaxed));
                 let lo = hi || live_lo.unwrap_or_else(|| crate::car::LIGHT.load(Ordering::Relaxed) == 1);
                 let flags = u32::from(eng_on)
@@ -685,7 +693,8 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
                     | (u32::from(ind_r) << 3)
                     | (u32::from(lo) << 4)
                     | (u32::from(hi) << 5)
-                    | (u32::from(live_ok) << 6);
+                    | (u32::from(live_ok) << 6)
+                    | (u32::from(auto_lights) << 7);
                 CLUSTER_FLAGS.store(flags, Ordering::Relaxed);
                 GAME_FIRST_PERSON.store(native(IS_FIRST_PERSON_CAMERA_ACTIVE, &[1, 0, 0]).is_some_and(|r| r[0] & 0xff != 0), Ordering::Relaxed);
             } else {
@@ -1368,15 +1377,19 @@ mod tests {
         assert_eq!(normalize_vehicle_health(f32::NAN), 1.0);
 
         ENGINE_HEALTH.store(1.0f32.to_bits(), Ordering::Relaxed);
-        // Live signals: engine_on + right indicator + high beam
-        CLUSTER_FLAGS.store(1 | (1 << 3) | (1 << 5) | (1 << 6), Ordering::Relaxed);
+        // Live signals: engine_on + right indicator + high beam + auto mode
+        CLUSTER_FLAGS.store(1 | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 7), Ordering::Relaxed);
         let c = cluster();
-        assert!(c.engine_on && !c.ind_left && c.ind_right && !c.hazards && c.lights_on && c.high_beam);
+        assert!(c.engine_on && !c.ind_left && c.ind_right && !c.hazards && c.lights_auto && c.lights_on && c.high_beam);
         assert_eq!(c.engine_health, 1.0);
+        // Live auto headlights (daytime, bulbs off, engine on)
+        CLUSTER_FLAGS.store(1 | (1 << 6) | (1 << 7), Ordering::Relaxed);
+        let a = cluster();
+        assert!(a.engine_on && a.lights_auto && !a.lights_on && !a.high_beam);
         // Live hazards: both left & right active
         CLUSTER_FLAGS.store(1 | (1 << 2) | (1 << 3) | (1 << 6), Ordering::Relaxed);
         let h = cluster();
-        assert!(h.ind_left && h.ind_right && h.hazards);
+        assert!(h.ind_left && h.ind_right && h.hazards && !h.lights_auto);
         CLUSTER_FLAGS.store(1, Ordering::Relaxed);
     }
 }
