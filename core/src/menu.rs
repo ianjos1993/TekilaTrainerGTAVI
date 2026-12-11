@@ -2635,9 +2635,9 @@ struct Dial {
 }
 
 fn dial(w: i32) -> std::sync::Arc<Dial> {
-    static KEPT: Mutex<Option<std::sync::Arc<Dial>>> = Mutex::new(None);
+    static KEPT: Mutex<Vec<std::sync::Arc<Dial>>> = Mutex::new(Vec::new());
     let mut kept = KEPT.lock().unwrap();
-    if let Some(d) = kept.as_ref().filter(|d| d.w == w) {
+    if let Some(d) = kept.iter().find(|d| d.w == w) {
         return d.clone();
     }
     let (cx, cy, r0) = (w as f32 / 2.0, w as f32 / 2.0, w as f32 / 2.0 - 1.0);
@@ -2661,7 +2661,10 @@ fn dial(w: i32) -> std::sync::Arc<Dial> {
         }
     }
     let d = std::sync::Arc::new(d);
-    *kept = Some(d.clone());
+    if kept.len() >= 4 {
+        kept.remove(0);
+    }
+    kept.push(d.clone());
     d
 }
 
@@ -2682,6 +2685,25 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         *n
     };
     let cl = crate::toggles::cluster();
+    let redline_rpm = cl.max_rpm.clamp(4500.0, 14000.0);
+    let rpm_top_k = ((redline_rpm / 1000.0).ceil() as i32).clamp(6, 12);
+    let rpm_top = rpm_top_k as f32 * 1000.0;
+    let rpm_val = cl.rpm.unwrap_or(0.0).max(0.0);
+    static RPM_NEEDLE: Mutex<f32> = Mutex::new(0.0);
+    let rpm_shown = {
+        let mut rn = RPM_NEEDLE.lock().unwrap();
+        let target = if cl.rpm.is_some() { rpm_val.clamp(0.0, rpm_top) } else { 0.0 };
+        if (target - *rn).abs() > rpm_top * 0.55 {
+            *rn = target;
+        } else {
+            *rn += (target - *rn) * 0.38;
+        }
+        *rn
+    };
+    let rpm_needle = (rpm_shown / rpm_top).clamp(0.0, 1.0);
+    let redline_frac = ((redline_rpm * 0.85) / rpm_top).clamp(0.72, 0.90);
+    let near_redline = cl.engine_on && cl.rpm.is_some() && rpm_val >= redline_rpm * 0.88;
+
     static FUEL_SHOWN: Mutex<f32> = Mutex::new(1.0);
     let fuel_shown = cl.fuel.map(|f| {
         let mut s_f = FUEL_SHOWN.lock().unwrap();
@@ -2697,25 +2719,54 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
 
     let k = (client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
-    let w = s(272.0).round() as i32;
+    let w = s(386.0).round() as i32;
     let top_h = s(36.0).round() as i32;
-    let dial_d = s(206.0).round() as i32;
-    let dial_x = (w - dial_d) / 2;
-    let dial_y = top_h + s(3.0).round() as i32;
-    let bot_y = dial_y + dial_d + s(3.0).round() as i32;
+    let dial_d = s(202.0).round() as i32;
+    let dial_x = s(14.0).round() as i32;
+    let dial_y = top_h + s(4.0).round() as i32;
+    let rpm_d = s(146.0).round() as i32;
+    let rpm_x = w - rpm_d - s(14.0).round() as i32;
+    let rpm_y = dial_y + s(38.0).round() as i32;
+    let bot_y = dial_y + dial_d + s(4.0).round() as i32;
     let bot_h = s(48.0).round() as i32;
     let total_h = bot_y + bot_h + s(4.0).round() as i32;
 
     let d = dial(dial_d);
+    let rd = dial(rpm_d);
     let (cx, cy, r0) = (dial_x as f32 + dial_d as f32 / 2.0, dial_y as f32 + dial_d as f32 / 2.0, d.r0);
+    let (rcx, rcy, rr0) = (rpm_x as f32 + rpm_d as f32 / 2.0, rpm_y as f32 + rpm_d as f32 / 2.0, rd.r0);
     let step = if top <= 260.0 { 20.0 } else { 40.0 };
     let ang = |f: f32| (225.0 - 270.0 * f).to_radians();
     let at = |f: f32, r: f32| (cx + r * ang(f).cos(), cy - r * ang(f).sin());
+    let rat = |f: f32, r: f32| (rcx + r * ang(f).cos(), rcy - r * ang(f).sin());
+
+    let (gear_text, gear_col, gear_border): (String, u32, u32) = match cl.gear {
+        crate::toggles::GEAR_PARK => ("P".into(), 0xffd23f, 0xffd23f),
+        crate::toggles::GEAR_REVERSE => ("R".into(), 0xff3b6b, 0xff2455),
+        crate::toggles::GEAR_NEUTRAL => ("N".into(), 0x00e5ff, 0x00e5ff),
+        g @ 1..=12 => {
+            if near_redline && blink {
+                (g.to_string(), 0xff2455, 0xff2455)
+            } else if near_redline {
+                (g.to_string(), 0xff7b3b, 0xff2455)
+            } else {
+                (g.to_string(), 0xffffff, 0x5c44a8)
+            }
+        }
+        _ => ("-".into(), DIM, 0x342857),
+    };
 
     let mut cover = vec![0u32; (w * total_h) as usize];
     let pad_x = s(14.0);
-    let split_x = pad_x + (w as f32 - pad_x * 2.0) * 0.62;
+    let split_x = pad_x + (w as f32 - pad_x * 2.0) * 0.56;
     let eng_pct = (cl.engine_health * 100.0).clamp(0.0, 100.0).round() as u32;
+    let ltx = w as f32 * 0.72;
+    let ty = top_h as f32 * 0.52;
+    let gear_bx0 = rcx - s(17.0);
+    let gear_bx1 = rcx + s(17.0);
+    let gear_by0 = rcy + rr0 * 0.24;
+    let gear_by1 = rcy + rr0 * 0.70;
+    let gear_cy = (gear_by0 + gear_by1) * 0.5;
 
     unsafe {
         let screen = GetDC(std::ptr::null_mut());
@@ -2737,13 +2788,20 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, 0x00ff_ffff);
         let font = |size: f32, weight: i32| CreateFontW(-(s(size).round() as i32), 0, 0, 0, weight, 0, 0, 0, 0, 0, 0, ANTIALIASED_QUALITY as u32, 0, wide("Segoe UI").as_ptr());
-        let (big, small, tiny) = (font(42.0, 800), font(12.0, 600), font(10.5, 700));
+        let (big, gear_f, small, tiny, micro) = (font(40.0, 800), font(20.0, 800), font(11.5, 600), font(10.5, 700), font(9.5, 700));
         let put = |t: &str, x: f32, y: f32, f: HFONT| {
             let t = wide(t);
             SelectObject(dc, f);
-            let mut r = RECT { left: (x - s(60.0)) as i32, top: (y - s(26.0)) as i32, right: (x + s(60.0)) as i32, bottom: (y + s(26.0)) as i32 };
+            let mut r = RECT { left: (x - s(64.0)) as i32, top: (y - s(26.0)) as i32, right: (x + s(64.0)) as i32, bottom: (y + s(26.0)) as i32 };
             DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
         };
+
+        // Top AUTO badge letter beside headlights icon when Auto mode is active
+        if cl.lights_auto {
+            put("A", ltx + s(13.5), ty + s(0.5), tiny);
+        }
+
+        // Main Speedometer dial labels
         let mut v = 0.0;
         while v <= top + 0.1 {
             let (x, y) = at(v / top, r0 * 0.62);
@@ -2759,13 +2817,31 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         }
         put(unit, cx, cy + r0 * 0.57, small);
 
+        // Smaller RPM Tachometer sub-dial labels + live RPM header + Gear badge
+        let rpm_hdr = if cl.rpm.is_some() {
+            format!("{:.0} RPM", rpm_val)
+        } else {
+            "RPM --".into()
+        };
+        put(&rpm_hdr, rcx, dial_y as f32 + s(16.0), tiny);
+        let tick_step = if rpm_top_k <= 9 { 1 } else { 2 };
+        let mut rk = 0;
+        while rk <= rpm_top_k {
+            let rf = rk as f32 / rpm_top_k as f32;
+            let (rx, ry) = rat(rf, rr0 * 0.60);
+            put(&rk.to_string(), rx, ry, micro);
+            rk += tick_step;
+        }
+        put("x1000", rcx, rcy - rr0 * 0.27, micro);
+        put(&gear_text, rcx, gear_cy, gear_f);
+
         // Bottom integrated telemetry text: Fuel (left) + Engine health (right)
         SelectObject(dc, tiny);
         let fuel_lbl = wide(if pt { "COMB." } else { "FUEL" });
         let mut rl = RECT {
             left: (pad_x + s(15.0)) as i32,
             top: bot_y + s(5.0).round() as i32,
-            right: (split_x - s(48.0)) as i32,
+            right: (split_x - s(52.0)) as i32,
             bottom: bot_y + s(21.0).round() as i32,
         };
         DrawTextW(dc, fuel_lbl.as_ptr(), (fuel_lbl.len() - 1) as i32, &mut rl, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
@@ -2777,18 +2853,18 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         };
         let fp_w = wide(&fuel_pct_s);
         let mut rfp = RECT {
-            left: (pad_x + s(56.0)) as i32,
+            left: (pad_x + s(62.0)) as i32,
             top: bot_y + s(5.0).round() as i32,
-            right: (split_x - s(8.0)) as i32,
+            right: (split_x - s(10.0)) as i32,
             bottom: bot_y + s(21.0).round() as i32,
         };
         DrawTextW(dc, fp_w.as_ptr(), (fp_w.len() - 1) as i32, &mut rfp, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
 
         let eng_lbl = wide(if pt { "MOTOR" } else { "ENG" });
         let mut rel = RECT {
-            left: (split_x + s(15.0)) as i32,
+            left: (split_x + s(16.0)) as i32,
             top: bot_y + s(5.0).round() as i32,
-            right: (w as f32 - pad_x - s(32.0)) as i32,
+            right: (w as f32 - pad_x - s(36.0)) as i32,
             bottom: bot_y + s(21.0).round() as i32,
         };
         DrawTextW(dc, eng_lbl.as_ptr(), (eng_lbl.len() - 1) as i32, &mut rel, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
@@ -2796,7 +2872,7 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         let eng_right_s = if cl.engine_on { format!("{eng_pct}%") } else { "OFF".into() };
         let eng_pct_w = wide(&eng_right_s);
         let mut rep = RECT {
-            left: (split_x + s(40.0)) as i32,
+            left: (split_x + s(48.0)) as i32,
             top: bot_y + s(5.0).round() as i32,
             right: (w as f32 - pad_x) as i32,
             bottom: bot_y + s(21.0).round() as i32,
@@ -2808,8 +2884,10 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         cover.copy_from_slice(std::slice::from_raw_parts(bits as *const u32, n));
         SelectObject(dc, old);
         DeleteObject(big);
+        DeleteObject(gear_f);
         DeleteObject(small);
         DeleteObject(tiny);
+        DeleteObject(micro);
         DeleteObject(bmp);
         DeleteDC(dc);
         ReleaseDC(std::ptr::null_mut(), screen);
@@ -2858,8 +2936,8 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         (0x38b6ff, true)
     } else if cl.lights_on {
         (0x00e676, true)
-    } else if cl.lights_auto && cl.engine_on {
-        (0xffd23f, true)
+    } else if cl.lights_auto {
+        if cl.engine_on { (0xffd23f, true) } else { (0xc9a230, false) }
     } else {
         (lamp_off, false)
     };
@@ -2892,15 +2970,27 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         (0x99183a, 0xcc2952, 0xff6b8b, 0x7a1630)
     };
 
+    // Main Speedometer needle geometry
     let needle = shown / top;
     let (nx, ny) = at(needle, r0 * 0.80);
     let (vx, vy) = (nx - cx, -(ny - cy));
-    let len2 = vx * vx + vy * vy;
+    let len2 = (vx * vx + vy * vy).max(1e-4);
     let half = s(2.2) + 0.5;
     let (sx, sy) = ((cx - vx * 0.12).min(nx) - half, (cy + vy * 0.12).min(ny) - half);
     let (ex, ey) = ((cx - vx * 0.12).max(nx) + half, (cy + vy * 0.12).max(ny) + half);
     let (x0, x1) = ((sx.floor() as i32 - 1).max(0), (ex.ceil() as i32 + 1).min(w - 1));
     let (y0, y1) = ((sy.floor() as i32 - 1).max(0), (ey.ceil() as i32 + 1).min(total_h - 1));
+
+    // Smaller RPM Tachometer needle geometry
+    let (rnx, rny) = rat(rpm_needle, rr0 * 0.78);
+    let (rvx, rvy) = (rnx - rcx, -(rny - rcy));
+    let rlen2 = (rvx * rvx + rvy * rvy).max(1e-4);
+    let rhalf = s(1.7) + 0.5;
+    let (rsx, rsy) = ((rcx - rvx * 0.12).min(rnx) - rhalf, (rcy + rvy * 0.12).min(rny) - rhalf);
+    let (rex, rey) = ((rcx - rvx * 0.12).max(rnx) + rhalf, (rcy + rvy * 0.12).max(rny) + rhalf);
+    let (rx0, rx1) = ((rsx.floor() as i32 - 1).max(0), (rex.ceil() as i32 + 1).min(w - 1));
+    let (ry0, ry1) = ((rsy.floor() as i32 - 1).max(0), (rey.ceil() as i32 + 1).min(total_h - 1));
+    let rpm_needle_col = if near_redline { 0xff2455 } else { 0x00e5ff };
 
     let pod_rad = s(18.0);
     let mut px = vec![0u32; (w * total_h) as usize];
@@ -2946,7 +3036,6 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
 
             // --- TOP TELLTALE INDICATOR BAR ---
             if y < top_h {
-                let ty = top_h as f32 * 0.52;
                 // 1. Left turn arrow (x ~ 28)
                 let lx = s(28.0);
                 let l_stem = sdf_rrect(px_f, py_f, lx + s(1.0), ty - s(2.5), lx + s(10.0), ty + s(2.5), s(1.0));
@@ -2977,8 +3066,8 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
                 }
                 over(right_col, r_cov);
 
-                // 3. Check Engine icon (x ~ w * 0.30)
-                let ex_ = w as f32 * 0.30;
+                // 3. Check Engine icon (x ~ w * 0.27)
+                let ex_ = w as f32 * 0.27;
                 let e_body = sdf_rrect(px_f, py_f, ex_ - s(7.0), ty - s(4.5), ex_ + s(6.0), ty + s(5.5), s(1.8));
                 let e_top = sdf_rrect(px_f, py_f, ex_ - s(3.5), ty - s(7.2), ex_ + s(2.5), ty - s(4.0), s(0.8));
                 let e_nose = sdf_rrect(px_f, py_f, ex_ + s(5.5), ty - s(2.5), ex_ + s(9.2), ty + s(3.5), s(1.0));
@@ -2990,8 +3079,8 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
                 }
                 over(eng_lamp_col, e_cov);
 
-                // 4. Hazard warning triangle (x ~ w * 0.435)
-                let hx_ = w as f32 * 0.435;
+                // 4. Hazard warning triangle (x ~ w * 0.42)
+                let hx_ = w as f32 * 0.42;
                 let h_d = seg_d(px_f, py_f, hx_, ty - s(7.0), hx_ - s(8.0), ty + s(6.5))
                     .min(seg_d(px_f, py_f, hx_, ty - s(7.0), hx_ + s(8.0), ty + s(6.5)))
                     .min(seg_d(px_f, py_f, hx_ - s(8.0), ty + s(6.5), hx_ + s(8.0), ty + s(6.5)));
@@ -3004,8 +3093,8 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
                 }
                 over(haz_col, h_cov);
 
-                // 5. Door Ajar icon (x ~ w * 0.565)
-                let dx_ = w as f32 * 0.565;
+                // 5. Door Ajar icon (x ~ w * 0.57)
+                let dx_ = w as f32 * 0.57;
                 let car_d = sdf_rrect(px_f, py_f, dx_ - s(4.0), ty - s(6.5), dx_ + s(4.0), ty + s(6.5), s(2.5));
                 let car_stroke = (s(1.1) - car_d.abs()).clamp(0.0, 1.0);
                 let wing_l = (s(1.2) - seg_d(px_f, py_f, dx_ - s(4.0), ty - s(2.0), dx_ - s(9.0), ty + s(2.5))).clamp(0.0, 1.0);
@@ -3017,8 +3106,7 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
                 }
                 over(door_col, d_cov);
 
-                // 6. Headlights / High-beam icon (x ~ w * 0.70)
-                let ltx = w as f32 * 0.70;
+                // 6. Headlights / Auto / High-beam icon (x ~ w * 0.72)
                 let lamp_d = ((px_f - (ltx + s(2.0))).hypot(py_f - ty) - s(5.2)).max((ltx + s(2.0)) - px_f - s(1.0));
                 let lamp_body = (0.6 - lamp_d).clamp(0.0, 1.0);
                 let ray_tilt = if cl.high_beam { 0.0 } else { s(2.4) };
@@ -3031,9 +3119,16 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
                     over(light_col, glow * glow * 0.32);
                 }
                 over(light_col, lt_cov);
+                if cl.lights_auto {
+                    let tc = (cover[(y * w + x) as usize] >> 8 & 0xff) as f32 / 255.0;
+                    if tc > 0.0 {
+                        let acol = if cl.engine_on { 0xffd23f } else { 0xc9a230 };
+                        over(acol, tc);
+                    }
+                }
             }
 
-            // --- CENTER SPEEDOMETER DIAL ---
+            // --- LEFT MAIN SPEEDOMETER DIAL ---
             if y >= dial_y && y < dial_y + dial_d && x >= dial_x && x < dial_x + dial_d {
                 let di = ((y - dial_y) * dial_d + (x - dial_x)) as usize;
                 let r = d.r[di];
@@ -3071,7 +3166,83 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
                         let dist = (dx - vx * t).hypot(dy - vy * t);
                         over(HOT_PINK, (half - dist).clamp(0.0, 1.0));
                     }
-                    over(ORANGE, (s(6.2) + 0.5 - r).clamp(0.0, 1.0));
+                    over(ORANGE, (s(6.0) + 0.5 - r).clamp(0.0, 1.0));
+                }
+            }
+
+            // --- RIGHT RPM HEADER TEXT ABOVE SUB-DIAL ---
+            if y >= dial_y && y < rpm_y && x >= rpm_x - s(10.0) as i32 {
+                let tc = (cover[(y * w + x) as usize] >> 8 & 0xff) as f32 / 255.0;
+                if tc > 0.0 {
+                    let hcol = if near_redline { 0xff3b6b } else if cl.rpm.is_some() { 0x00e5ff } else { DIM };
+                    over(hcol, tc);
+                }
+            }
+
+            // --- RIGHT SMALLER RPM TACHOMETER + GEAR SUB-DIAL ---
+            if y >= rpm_y && y < rpm_y + rpm_d && x >= rpm_x && x < rpm_x + rpm_d {
+                let rdi = ((y - rpm_y) * rpm_d + (x - rpm_x)) as usize;
+                let r = rd.r[rdi];
+                if r <= rr0 + 1.0 {
+                    let (dx, dy) = (px_f - rcx, rcy - py_f);
+                    let f = rd.f[rdi];
+                    let on_dial = f <= 1.0;
+                    let in_redline = on_dial && f >= redline_frac;
+                    let edge = (rr0 - r + 0.5).clamp(0.0, 1.0);
+                    over(0x0d0920, 0.58 * edge);
+                    let band = |lo: f32, hi: f32| ((r - lo + 0.5).min(hi - r + 0.5)).clamp(0.0, 1.0);
+                    let ring_col = if in_redline { 0xff1e56 } else { rd.col[rdi] };
+                    over(ring_col, band(rr0 - s(3.0), rr0 - s(1.0)) * edge);
+                    if on_dial {
+                        let track_col = if f <= rpm_needle {
+                            if in_redline { 0xff1e56 } else { lerp_col(0x00e5ff, HOT_PINK, (f / redline_frac).clamp(0.0, 1.0)) }
+                        } else if in_redline {
+                            0x52152a
+                        } else {
+                            0x2d2244
+                        };
+                        over(track_col, band(rr0 * 0.81, rr0 * 0.88));
+                        let k_f = rpm_top_k as f32;
+                        let along = |stp: f32| {
+                            let t = f * k_f / stp;
+                            (t - t.round()).abs() * stp / k_f * 270f32.to_radians() * r
+                        };
+                        let tick = |stp: f32, inner: f32, half: f32| (half + 0.5 - along(stp)).clamp(0.0, 1.0) * band(rr0 * inner, rr0 * 0.88);
+                        over(if in_redline { 0xff4d6d } else { 0xf4f0f0 }, tick(1.0, 0.72, s(1.1)));
+                        over(if in_redline { 0xaa2244 } else { DIM }, tick(0.5, 0.77, s(0.65)));
+                    }
+
+                    // Gear indicator pill box in the lower center of the RPM dial
+                    let gb_d = sdf_rrect(px_f, py_f, gear_bx0, gear_by0, gear_bx1, gear_by1, s(6.0));
+                    let gb_fill = (0.5 - gb_d).clamp(0.0, 1.0);
+                    if gb_fill > 0.0 {
+                        over(0x130d26, 0.92 * gb_fill);
+                    }
+                    let gb_rim = (1.0 - (gb_d + s(0.6)).abs() / s(1.1)).clamp(0.0, 1.0);
+                    if gb_rim > 0.0 {
+                        over(gear_border, gb_rim * 0.85);
+                    }
+
+                    // Crisp text inside RPM dial (numbers, x1000, and gear letter/digit)
+                    let tc = (cover[(y * w + x) as usize] >> 8 & 0xff) as f32 / 255.0;
+                    if tc > 0.0 {
+                        let col = if gb_fill > 0.1 {
+                            gear_col
+                        } else if in_redline {
+                            0xff5c8a
+                        } else {
+                            DIM
+                        };
+                        over(col, tc);
+                    }
+
+                    // RPM needle (drawn behind gear pill so gear stays readable, or over pivot)
+                    if gb_fill < 0.2 && (rx0..=rx1).contains(&x) && (ry0..=ry1).contains(&y) {
+                        let t = ((dx * rvx + dy * rvy) / rlen2).clamp(-0.12, 1.0);
+                        let dist = (dx - rvx * t).hypot(dy - rvy * t);
+                        over(rpm_needle_col, (rhalf - dist).clamp(0.0, 1.0));
+                    }
+                    over(if near_redline { 0xff2455 } else { HOT_PINK }, (s(4.6) + 0.5 - r).clamp(0.0, 1.0));
                 }
             }
 
@@ -3090,7 +3261,7 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
 
                 // Fuel bar track & fill
                 let ft_l = pad_x;
-                let ft_r = split_x - s(8.0);
+                let ft_r = split_x - s(10.0);
                 let ft_t = bot_y as f32 + s(27.0);
                 let ft_b = bot_y as f32 + s(37.0);
                 let ft_rad = (ft_b - ft_t) * 0.5;
@@ -3140,8 +3311,8 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
                 let tc = (cover[(y * w + x) as usize] >> 8 & 0xff) as f32 / 255.0;
                 if tc > 0.0 {
                     let txt_col = if px_f < split_x {
-                        if px_f > pad_x + s(58.0) { f_txt_col } else { 0xf4f0ff }
-                    } else if px_f > split_x + s(54.0) {
+                        if px_f > pad_x + s(60.0) { f_txt_col } else { 0xf4f0ff }
+                    } else if px_f > split_x + s(58.0) {
                         e_txt_col
                     } else {
                         0xf4f0ff

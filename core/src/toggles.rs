@@ -2,7 +2,7 @@
 
 use crate::lang::tr;
 use crate::scriptthread::{PLAYER_PED_ID, native};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -149,6 +149,13 @@ const SEE_THROUGH_ALPHA: u64 = 110;
 pub static SPEED: AtomicU32 = AtomicU32::new(0x7fc0_0000);
 static TOP_SPEED: AtomicU32 = AtomicU32::new(0);
 pub static FUEL_FRAC: AtomicU32 = AtomicU32::new(0x7fc0_0000);
+pub static RPM: AtomicU32 = AtomicU32::new(0x7fc0_0000);
+static MAX_RPM: AtomicU32 = AtomicU32::new(0);
+pub const GEAR_NONE: i32 = -128;
+pub const GEAR_PARK: i32 = -2;
+pub const GEAR_REVERSE: i32 = -1;
+pub const GEAR_NEUTRAL: i32 = 0;
+pub static GEAR: AtomicI32 = AtomicI32::new(GEAR_NONE);
 static ENGINE_HEALTH: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0f32 (normalized 0.0..=1.0)
 static TANK_HEALTH: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0f32 (normalized 0.0..=1.0)
 // bit0=engine_on, bit1=door_open, bit2=ind_left, bit3=ind_right, bit4=lights_on, bit5=high_beam, bit6=live_signals_ok, bit7=lights_auto
@@ -156,12 +163,145 @@ static CLUSTER_FLAGS: AtomicU32 = AtomicU32::new(1);
 static LAST_CAR_HANDLE: AtomicU64 = AtomicU64::new(0);
 static GAME_FIRST_PERSON: AtomicBool = AtomicBool::new(false);
 const IS_VEHICLE_ENGINE_ON: u64 = 0xD336_13CF_E552_CF8A;
+const GET_VEHICLE_ENGINE_RPM: u64 = 0xC69F_D0AC_27EB_DCDC;
 const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = 0x098A_5D55_219F_EBD4;
 const IS_VEHICLE_INDICATOR_LIGHT_ON: u64 = 0x7210_8D97_7846_C5D0;
 const IS_VEHICLE_LIGHT_ON: u64 = 0x67AB_7A08_3869_3A63;
 const GET_VEHICLE_LIGHT_MODE: u64 = 0x869C_1F48_18C6_90F1;
 const LIGHT_KEY_HEADLIGHTS: u64 = 0xC6A2_C4F2;
 const LIGHT_KEY_HIGH_BEAM: u64 = 0xE3A0_BAC9;
+
+// Verified internal component getters for live per-vehicle redline RPM, real transmission gear, and handbrake.
+const HANDLE_TO_VEH_RVA: u64 = 0x00D3_5050;
+const HANDLE_TO_VEH_CODE: [u8; 16] = [0x56, 0x48, 0x83, 0xec, 0x20, 0xe8, 0x76, 0x22, 0x70, 0xff, 0x48, 0x85, 0xc0, 0x74, 0x1e, 0x48];
+const ENGINE_COMP_RVA: u64 = 0x0505_72A0;
+const TRANS_COMP_RVA: u64 = 0x0505_6860;
+const CTRL_COMP_RVA: u64 = 0x04EC_2D10;
+const VEH_COMP_CODE: [u8; 16] = [0x89, 0xc8, 0x25, 0x00, 0x00, 0x3e, 0x00, 0x3d, 0x00, 0x00, 0x04, 0x00, 0x75, 0x3a, 0x81, 0xe1];
+const CTRL_GET_PROP_RVA: u64 = 0x04EC_2DA0;
+const CTRL_GET_PROP_CODE: [u8; 16] = [0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xd6, 0x4c, 0x89, 0xc2, 0x4c];
+const PROP_HANDBRAKE: u64 = 0x281E_61A5_0000_0000;
+const RAD_S_TO_RPM: f32 = 9.549_296_6;
+
+pub(crate) fn decode_gear(cur_gear: i32, rev_idx: i32, first_fwd_idx: i32, num_fwd: i32, eng_on: bool, speed_kmh: f32, handbrake: bool) -> i32 {
+    if (!eng_on || handbrake) && speed_kmh < 1.8 {
+        return GEAR_PARK;
+    }
+    if rev_idx >= 0 && cur_gear <= rev_idx {
+        return GEAR_REVERSE;
+    }
+    if first_fwd_idx > 0 && cur_gear < first_fwd_idx {
+        return GEAR_NEUTRAL;
+    }
+    if first_fwd_idx >= 0 && cur_gear >= first_fwd_idx {
+        if num_fwd <= 0 {
+            return if speed_kmh < 1.8 { GEAR_NEUTRAL } else { 1 };
+        }
+        return (cur_gear - first_fwd_idx + 1).clamp(1, 12);
+    }
+    GEAR_NONE
+}
+
+fn drivetrain_fns_ok(base: u64) -> (bool, bool, bool) {
+    static OK: OnceLock<(bool, bool, bool)> = OnceLock::new();
+    *OK.get_or_init(|| {
+        let h_ok = crate::mem::read::<[u8; 16]>(base + HANDLE_TO_VEH_RVA) == Some(HANDLE_TO_VEH_CODE);
+        let eng_ok = h_ok && crate::mem::read::<[u8; 16]>(base + ENGINE_COMP_RVA) == Some(VEH_COMP_CODE);
+        let trans_ok = h_ok && crate::mem::read::<[u8; 16]>(base + TRANS_COMP_RVA) == Some(VEH_COMP_CODE);
+        let ctrl_ok = h_ok
+            && crate::mem::read::<[u8; 16]>(base + CTRL_COMP_RVA) == Some(VEH_COMP_CODE)
+            && crate::mem::read::<[u8; 16]>(base + CTRL_GET_PROP_RVA) == Some(CTRL_GET_PROP_CODE);
+        crate::log!("toggles: drivetrain hooks eng={eng_ok} trans={trans_ok} ctrl={ctrl_ok}");
+        (eng_ok, trans_ok, ctrl_ok)
+    })
+}
+
+fn read_vehicle_drivetrain(car: [u64; 2], speed_kmh: f32, eng_on: bool) -> (Option<f32>, Option<f32>, i32) {
+    let base = crate::scriptthread::game_base();
+    let (eng_ok, trans_ok, ctrl_ok) = if base != 0 { drivetrain_fns_ok(base) } else { (false, false, false) };
+    let entity_id = if eng_ok || trans_ok || ctrl_ok {
+        let mut h = car;
+        let resolve: unsafe extern "system" fn(*mut [u64; 2]) -> u64 = unsafe { std::mem::transmute(base + HANDLE_TO_VEH_RVA) };
+        let veh = unsafe { resolve(&mut h) };
+        crate::mem::ptr_ok(veh).then(|| crate::mem::read::<u32>(veh + 0x9c)).flatten()
+    } else {
+        None
+    };
+
+    let mut rpm: Option<f32> = None;
+    let mut max_rpm: Option<f32> = None;
+    if let Some(id) = entity_id.filter(|_| eng_ok) {
+        let get_eng: unsafe extern "system" fn(u32) -> u64 = unsafe { std::mem::transmute(base + ENGINE_COMP_RVA) };
+        let comp = unsafe { get_eng(id) };
+        if crate::mem::ptr_ok(comp) {
+            let count = crate::mem::read::<u32>(comp + 0xec).unwrap_or(0).min(8);
+            let arr = crate::mem::read::<u64>(comp + 0xf0).unwrap_or(0);
+            if count > 0 && crate::mem::ptr_ok(arr) {
+                let (mut sum_cur, mut sum_max, mut valid) = (0.0f32, 0.0f32, 0u32);
+                for idx in 0..u64::from(count) {
+                    let e = arr + idx * 0x120;
+                    if let (Some(cur), Some(mx)) = (crate::mem::read::<f32>(e + 0x34), crate::mem::read::<f32>(e + 0x70))
+                        && cur.is_finite()
+                        && mx.is_finite()
+                        && mx > 1.0
+                    {
+                        sum_cur += cur.abs();
+                        sum_max += mx;
+                        valid += 1;
+                    }
+                }
+                if valid > 0 {
+                    rpm = Some((sum_cur / valid as f32) * RAD_S_TO_RPM);
+                    max_rpm = Some((sum_max / valid as f32) * RAD_S_TO_RPM);
+                }
+            }
+        }
+    }
+    if rpm.is_none() {
+        rpm = native(GET_VEHICLE_ENGINE_RPM, &car)
+            .map(|r| f32::from_bits(r[0] as u32))
+            .filter(|v| v.is_finite() && *v >= 0.0);
+    }
+
+    let handbrake = if let Some(id) = entity_id.filter(|_| ctrl_ok) {
+        let get_ctrl: unsafe extern "system" fn(u32) -> u64 = unsafe { std::mem::transmute(base + CTRL_COMP_RVA) };
+        let ctrl = unsafe { get_ctrl(id) };
+        if crate::mem::ptr_ok(ctrl) {
+            let mut out = [0u32; 2];
+            let get_prop: unsafe extern "system" fn(u64, *mut [u32; 2], u64) = unsafe { std::mem::transmute(base + CTRL_GET_PROP_RVA) };
+            unsafe { get_prop(ctrl, &mut out, PROP_HANDBRAKE) };
+            out[1] == 0 && f32::from_bits(out[0]) > 0.5
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
+    let gear = if let Some(id) = entity_id.filter(|_| trans_ok) {
+        let get_trans: unsafe extern "system" fn(u32) -> u64 = unsafe { std::mem::transmute(base + TRANS_COMP_RVA) };
+        let tcomp = unsafe { get_trans(id) };
+        if crate::mem::ptr_ok(tcomp) {
+            let trans = tcomp + 0x10;
+            if let (Some(cur), Some(num_fwd), Some(rev_idx), Some(first_fwd)) = (
+                crate::mem::read::<i32>(trans + 0xc4),
+                crate::mem::read::<i32>(trans + 0xd4),
+                crate::mem::read::<i32>(trans + 0xe4),
+                crate::mem::read::<i32>(trans + 0xe8),
+            ) {
+                decode_gear(cur, rev_idx, first_fwd, num_fwd, eng_on, speed_kmh, handbrake)
+            } else {
+                GEAR_NONE
+            }
+        } else {
+            GEAR_NONE
+        }
+    } else {
+        GEAR_NONE
+    };
+
+    (rpm, max_rpm, gear)
+}
 
 /// GTA VI vehicle health natives (`GET_VEHICLE_ENGINE_HEALTH`, `GET_VEHICLE_PETROL_TANK_HEALTH`)
 /// return a normalized `[0.0, 1.0]` float (unlike GTA V's `[0.0, 1000.0]`). Accept either scale.
@@ -475,6 +615,9 @@ pub fn fuel_fraction() -> Option<f32> {
 pub struct ClusterState {
     pub fuel: Option<f32>,
     pub infinite_fuel: bool,
+    pub rpm: Option<f32>,
+    pub max_rpm: f32,
+    pub gear: i32,
     pub engine_health: f32, // normalized 0.0..=1.0
     pub tank_health: f32,   // normalized 0.0..=1.0
     pub engine_on: bool,
@@ -511,9 +654,16 @@ pub fn cluster() -> ClusterState {
             hi,
         )
     };
+    let raw_rpm = f32::from_bits(RPM.load(Ordering::Relaxed));
+    let rpm = (is_on(SPEEDO) && raw_rpm.is_finite() && raw_rpm >= 0.0).then_some(raw_rpm);
+    let raw_max = f32::from_bits(MAX_RPM.load(Ordering::Relaxed));
+    let max_rpm = if raw_max.is_finite() && raw_max > 1000.0 { raw_max } else { 8000.0 };
     ClusterState {
         fuel: fuel_fraction(),
         infinite_fuel: is_on(FUEL),
+        rpm,
+        max_rpm,
+        gear: GEAR.load(Ordering::Relaxed),
         engine_health: f32::from_bits(ENGINE_HEALTH.load(Ordering::Relaxed)).clamp(0.0, 1.0),
         tank_health: f32::from_bits(TANK_HEALTH.load(Ordering::Relaxed)).clamp(0.0, 1.0),
         engine_on: (flags & 1) != 0,
@@ -650,7 +800,8 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
         SPEEDO => {
             let car = c.veh.filter(|_| !dev_off(DEV_SPEEDO));
             let v = car.and_then(|v| native(GET_ENTITY_SPEED, &v));
-            SPEED.store(v.map_or(f32::NAN, |r| f32::from_bits(r[0] as u32)).to_bits(), Ordering::Relaxed);
+            let speed_ms = v.map_or(f32::NAN, |r| f32::from_bits(r[0] as u32));
+            SPEED.store(speed_ms.to_bits(), Ordering::Relaxed);
             if let Some(car) = car {
                 if LAST_CAR_HANDLE.swap(car[0], Ordering::Relaxed) != car[0] {
                     crate::car::reset_vehicle_signals();
@@ -672,6 +823,11 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
                     .unwrap_or(1.0);
                 TANK_HEALTH.store(tank_h.to_bits(), Ordering::Relaxed);
                 let eng_on = native(IS_VEHICLE_ENGINE_ON, &car).is_some_and(|r| r[0] & 0xff != 0);
+                let speed_kmh = if speed_ms.is_finite() { speed_ms * 3.6 } else { 0.0 };
+                let (rpm_opt, max_rpm_opt, gear_code) = read_vehicle_drivetrain(car, speed_kmh, eng_on);
+                RPM.store(rpm_opt.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
+                MAX_RPM.store(max_rpm_opt.unwrap_or(0.0).to_bits(), Ordering::Relaxed);
+                GEAR.store(gear_code, Ordering::Relaxed);
                 let door_open = (0..6).any(|d| {
                     native(GET_VEHICLE_DOOR_ANGLE_RATIO, &[car[0], car[1], d])
                         .is_some_and(|r| f32::from_bits(r[0] as u32) > 0.1)
@@ -700,6 +856,9 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
             } else {
                 LAST_CAR_HANDLE.store(0, Ordering::Relaxed);
                 FUEL_FRAC.store(f32::NAN.to_bits(), Ordering::Relaxed);
+                RPM.store(f32::NAN.to_bits(), Ordering::Relaxed);
+                MAX_RPM.store(0, Ordering::Relaxed);
+                GEAR.store(GEAR_NONE, Ordering::Relaxed);
             }
         }
         SEE_THROUGH if sticky && !dev_off(DEV_ALPHA) => ent(SET_ENTITY_ALPHA, c.ped, &[SEE_THROUGH_ALPHA, 0]),
@@ -912,6 +1071,9 @@ fn restore(i: usize, c: &Ctx) {
         SPEEDO => {
             SPEED.store(f32::NAN.to_bits(), Ordering::Relaxed);
             FUEL_FRAC.store(f32::NAN.to_bits(), Ordering::Relaxed);
+            RPM.store(f32::NAN.to_bits(), Ordering::Relaxed);
+            MAX_RPM.store(0, Ordering::Relaxed);
+            GEAR.store(GEAR_NONE, Ordering::Relaxed);
         }
         SEE_THROUGH => ent(RESET_ENTITY_ALPHA, c.ped, &[]),
         FREECAM => cam_off(),
@@ -1391,5 +1553,23 @@ mod tests {
         let h = cluster();
         assert!(h.ind_left && h.ind_right && h.hazards && !h.lights_auto);
         CLUSTER_FLAGS.store(1, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn gear_decoding_park_reverse_neutral_and_shifts() {
+        use super::{GEAR_NEUTRAL, GEAR_PARK, GEAR_REVERSE, decode_gear};
+        // Standard gearbox: rev=0, first_fwd=1, num_fwd=6
+        assert_eq!(decode_gear(1, 0, 1, 6, false, 0.0, false), GEAR_PARK); // engine off stopped -> P
+        assert_eq!(decode_gear(1, 0, 1, 6, true, 0.2, true), GEAR_PARK);   // handbrake stopped -> P
+        assert_eq!(decode_gear(0, 0, 1, 6, true, 5.0, false), GEAR_REVERSE); // reversing -> R
+        assert_eq!(decode_gear(1, 0, 1, 6, true, 10.0, false), 1);
+        assert_eq!(decode_gear(2, 0, 1, 6, true, 45.0, false), 2);
+        assert_eq!(decode_gear(6, 0, 1, 6, true, 210.0, false), 6);
+        assert_eq!(decode_gear(3, 0, 1, 6, true, 80.0, true), 3); // handbrake drift while moving stays in gear!
+        // Gearbox with explicit neutral slot: rev=0, neutral=1, first_fwd=2, num_fwd=5
+        assert_eq!(decode_gear(0, 0, 2, 5, true, 4.0, false), GEAR_REVERSE);
+        assert_eq!(decode_gear(1, 0, 2, 5, true, 0.0, false), GEAR_NEUTRAL);
+        assert_eq!(decode_gear(2, 0, 2, 5, true, 15.0, false), 1);
+        assert_eq!(decode_gear(6, 0, 2, 5, true, 190.0, false), 5);
     }
 }

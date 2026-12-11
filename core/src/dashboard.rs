@@ -829,7 +829,7 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
     }
     // Sidebar footer hint
     texts.push(TextDraw {
-        text: format!("F8 {}  ·  Tekila v1.2.5", if pt { "Fechar" } else { "Close" }),
+        text: format!("F8 {}  ·  Tekila v1.2.6", if pt { "Fechar" } else { "Close" }),
         rect: RECT { left: s(12), top: h - s(28), right: side_w - s(10), bottom: h - s(8) },
         rgb: TEXT_DIM,
         size: 0,
