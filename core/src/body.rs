@@ -35,10 +35,22 @@ pub struct Shape {
 
 struct State {
     want: Option<(u32, Shape)>,
+    shape_dirty: bool,
+    training_ch: u32,
+    training: [Option<u32>; 3],
+    training_dirty: [bool; 3],
     orig: Vec<(u32, Shape)>,
     grid: Vec<(u32, Vec<(u32, u32, u32)>)>,
 }
-static S: Mutex<State> = Mutex::new(State { want: None, orig: Vec::new(), grid: Vec::new() });
+static S: Mutex<State> = Mutex::new(State {
+    want: None,
+    shape_dirty: false,
+    training_ch: 0,
+    training: [None; 3],
+    training_dirty: [false; 3],
+    orig: Vec::new(),
+    grid: Vec::new(),
+});
 
 fn lead() -> Option<(u32, u32, u32)> {
     let id = st::cmd(GET_CURRENT_PLAYER_ID, &[])?[0] as u32;
@@ -227,18 +239,144 @@ fn set(ch: u32, tag: u32, id: u32, sh: Shape) -> String {
 }
 
 pub fn apply(g: &Game) -> String {
-    let msg = apply_shape();
+    let msg = apply_all();
     if crate::outfit::active() {
         crate::outfit::undress_again(g);
     }
     msg
 }
 
-fn apply_shape() -> String {
-    match chosen() {
-        Ok((ch, tag, sh)) => set(ch, tag, lead().map_or(0, |l| l.0), sh),
-        Err(e) => e,
+fn apply_all() -> String {
+    let Some((pid, ch, tag)) = lead() else {
+        return tr("not playing Jason or Lucia").into();
+    };
+    let (shape_dirty, training_dirty, training_vals) = {
+        let s = S.lock().unwrap();
+        let has_shape = s.want.is_some_and(|(c, _)| c == ch);
+        let td = if s.training_ch == ch { s.training_dirty } else { [false; 3] };
+        let tv = if s.training_ch == ch { s.training } else { [None; 3] };
+        (s.shape_dirty && has_shape, td, tv)
+    };
+    let any_training = training_dirty.iter().any(|&d| d);
+
+    // If only training levels changed (no body shape change), apply directly to `s` + stat IDs
+    // in a single pass with no player-switch stutter.
+    if any_training && !shape_dirty {
+        let objs = objects(ch, tag);
+        let mut applied_names = Vec::new();
+        let mut live_wrote = 0usize;
+        if !objs.is_empty() {
+            let td = training_dirty;
+            let tv = training_vals;
+            live_wrote = st::call(move || {
+                let mut n = 0usize;
+                for o in objs {
+                    let Some((s, _, _)) = state(o, ch, tag) else { continue };
+                    unsafe {
+                        for k in 0..3 {
+                            if td[k] && let Some(v) = tv[k] {
+                                *((s + TRAINING_OFFSETS[k]) as *mut u32) = v;
+                            }
+                        }
+                    }
+                    n += 1;
+                }
+                n
+            })
+            .unwrap_or(0);
+        }
+        let stat_hits = st::call(move || {
+            let mut hits = 0usize;
+            for k in 0..3 {
+                if training_dirty[k] && let Some(v) = training_vals[k] {
+                    let id = [TRAINING_LEVEL, TRAINING_ITEMS[k], tag, u32::MAX];
+                    if native(STAT_ID_SET_INT, &[id.as_ptr() as u64, u64::from(v)])
+                        .is_some_and(|r| r[0] & 0xff != 0)
+                    {
+                        hits += 1;
+                    }
+                }
+            }
+            hits
+        })
+        .unwrap_or(0);
+        if live_wrote == 0 && stat_hits == 0 {
+            return tr("The game did not confirm the new training level").into();
+        }
+        {
+            let mut st_lock = S.lock().unwrap();
+            if st_lock.training_ch == ch {
+                st_lock.training_dirty = [false; 3];
+            }
+            if training_dirty[0]
+                && let Some(str_lvl) = training_vals[0]
+                && let Some((c, ref mut sh)) = st_lock.want
+                && c == ch
+            {
+                sh.muscle = str_lvl;
+            }
+        }
+        for k in 0..3 {
+            if training_dirty[k] && let Some(v) = training_vals[k] {
+                applied_names.push(format!("{}: {}/{}", training_name(k), v + 1, TRAINING_STEPS[k]));
+            }
+        }
+        log!("body: applied training ch={ch:#x} live={live_wrote} stat={stat_hits} ({})", applied_names.join(", "));
+        return format!("{} ({})", tr("Changes applied"), applied_names.join(", "));
     }
+
+    // Body shape changed (or user clicked Apply directly): apply body shape AND any staged training levels together.
+    let (ch, tag, mut sh) = match chosen() {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    if training_dirty[0] && let Some(str_lvl) = training_vals[0] {
+        sh.muscle = str_lvl;
+    }
+    let msg = set(ch, tag, pid, sh);
+
+    // Also write Cardio/Focus live + mirror all staged training stats.
+    if any_training {
+        let objs = objects(ch, tag);
+        if !objs.is_empty() {
+            let td = training_dirty;
+            let tv = training_vals;
+            let _ = st::call(move || {
+                for o in objs {
+                    let Some((s, _, _)) = state(o, ch, tag) else { continue };
+                    unsafe {
+                        for k in 0..3 {
+                            if td[k] && let Some(v) = tv[k] {
+                                *((s + TRAINING_OFFSETS[k]) as *mut u32) = v;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        let _ = st::call(move || {
+            for k in 0..3 {
+                if training_dirty[k] && let Some(v) = training_vals[k] {
+                    let id = [TRAINING_LEVEL, TRAINING_ITEMS[k], tag, u32::MAX];
+                    native(STAT_ID_SET_INT, &[id.as_ptr() as u64, u64::from(v)]);
+                }
+            }
+        });
+    } else {
+        // Mirror muscle -> Strength stat when body shape applied
+        let m = sh.muscle;
+        let _ = st::call(move || {
+            let id = [TRAINING_LEVEL, TRAINING_ITEMS[0], tag, u32::MAX];
+            native(STAT_ID_SET_INT, &[id.as_ptr() as u64, u64::from(m)]);
+        });
+    }
+    let mut st_lock = S.lock().unwrap();
+    st_lock.shape_dirty = false;
+    if st_lock.training_ch == ch {
+        st_lock.training_dirty = [false; 3];
+        st_lock.training[0] = Some(sh.muscle.min(4));
+    }
+    msg
 }
 
 pub fn step(k: usize, fwd: bool) -> String {
@@ -265,8 +403,15 @@ pub fn step(k: usize, fwd: bool) -> String {
     if k < 2 && let Some(&(.., t)) = g.iter().find(|x| x.0 == sh.muscle && x.1 == sh.weight) {
         sh.kind = t;
     }
-    S.lock().unwrap().want = Some((ch, sh));
-    format!("{} (Apply to change the body)", label(k))
+    {
+        let mut s = S.lock().unwrap();
+        s.want = Some((ch, sh));
+        s.shape_dirty = true;
+        if s.training_ch == ch {
+            s.training[0] = Some(sh.muscle.min(4));
+        }
+    }
+    format!("{} ({})", label(k), tr("press Apply changes"))
 }
 
 fn steps(g: &[(u32, u32, u32)]) -> [usize; 3] {
@@ -291,8 +436,15 @@ pub fn label(k: usize) -> String {
 }
 
 pub fn reset() {
-    let orig = std::mem::take(&mut S.lock().unwrap().orig);
-    S.lock().unwrap().want = None;
+    let orig = {
+        let mut s = S.lock().unwrap();
+        s.want = None;
+        s.shape_dirty = false;
+        s.training_ch = 0;
+        s.training = [None; 3];
+        s.training_dirty = [false; 3];
+        std::mem::take(&mut s.orig)
+    };
     let id = lead().map(|l| l.1);
     for (ch, sh) in orig {
         let Some(&(pid, _, tag)) = LEADS.iter().find(|l| l.1 == ch) else { continue };
@@ -302,4 +454,119 @@ pub fn reset() {
             log!("body: reset {ch:08x}: {:?}", write(ch, tag, sh));
         }
     }
+}
+
+// Fitness levels live in the body state struct `s` (at +0x1c Strength 0..=4,
+// +0x28 Cardio 0..=3, +0x34 Focus 0..=3) and are mirrored to the game's named
+// stat IDs (0x29bf_0dee). See NOTICE.md for worldsmith attribution.
+const TRAINING_ITEMS: [u32; 3] = [0xba36_579a, 0x151f_a137, 0xe391_e9e5];
+const TRAINING_OFFSETS: [u64; 3] = [0x1c, 0x28, 0x34];
+const TRAINING_STEPS: [usize; 3] = [5, 4, 4];
+const TRAINING_LEVEL: u32 = 0x29bf_0dee;
+const STAT_ID_GET_INT: u64 = 0x37FD_10C1_8980_43D5;
+const STAT_ID_SET_INT: u64 = 0x6A19_A111_5B22_0A20;
+
+fn read_training_stat(k: usize, tag: u32) -> Option<u32> {
+    let id = [TRAINING_LEVEL, TRAINING_ITEMS[k], tag, u32::MAX];
+    let mut level = -1i32;
+    let result = native(STAT_ID_GET_INT, &[id.as_ptr() as u64, &mut level as *mut i32 as u64])?;
+    let max = TRAINING_STEPS[k] as i32;
+    (result[0] & 0xff != 0 && (0..max).contains(&level)).then_some(level as u32)
+}
+
+fn read_body_and_training_live(ch: u32, tag: u32) -> Option<(Shape, [Option<u32>; 3])> {
+    let o = *objects(ch, tag).first()?;
+    let (s, _, _) = state(o, ch, tag)?;
+    let sh = shape_at(s)?;
+    let mut out = [None; 3];
+    for k in 0..3 {
+        let max = TRAINING_STEPS[k] as u32;
+        out[k] = read::<u32>(s + TRAINING_OFFSETS[k]).filter(|&v| v < max);
+    }
+    Some((sh, out))
+}
+
+/// Reads body shape + all 3 training levels (Strength 1..5, Cardio 1..4, Focus 1..4) once
+/// when entering the Body submenu so scrolling sliders causes zero memory scans or stutter.
+pub fn refresh_training() {
+    let Some((_, ch, tag)) = lead() else { return };
+    let live = read_body_and_training_live(ch, tag);
+    let mut found = live.map_or([None; 3], |(_, t)| t);
+    if found.iter().any(|v| v.is_none()) {
+        if let Some(stats) = st::call(move || {
+            let mut s = [None; 3];
+            for k in 0..3 {
+                s[k] = read_training_stat(k, tag);
+            }
+            s
+        }) {
+            for k in 0..3 {
+                if found[k].is_none() {
+                    found[k] = stats[k];
+                }
+            }
+        }
+    }
+    let mut st_lock = S.lock().unwrap();
+    if let Some((sh, _)) = live {
+        if !st_lock.orig.iter().any(|x| x.0 == ch) {
+            st_lock.orig.push((ch, sh));
+        }
+        if st_lock.want.map(|(c, _)| c) != Some(ch) || !st_lock.shape_dirty {
+            st_lock.want = Some((ch, sh));
+            st_lock.shape_dirty = false;
+        }
+    }
+    if st_lock.training_ch != ch || !st_lock.training_dirty.iter().any(|&d| d) {
+        st_lock.training_ch = ch;
+        st_lock.training = found;
+        st_lock.training_dirty = [false; 3];
+    }
+}
+
+/// Stages a training level change in memory (`k`: 0=Strength 1..5, 1=Cardio 1..4, 2=Focus 1..4)
+/// with zero memory scans and zero stutter. Applied only when clicking "Apply changes".
+pub fn training_adjust(k: usize, delta: i32) -> String {
+    let Some((_, ch, _)) = lead() else {
+        return tr("Training level unavailable for the current character").into();
+    };
+    let need_refresh = {
+        let s = S.lock().unwrap();
+        s.training_ch != ch || s.training[k].is_none()
+    };
+    if need_refresh {
+        refresh_training();
+    }
+    let steps = TRAINING_STEPS[k] as i32;
+    let desired = {
+        let mut s = S.lock().unwrap();
+        let cur = s.training[k].unwrap_or(0) as i32;
+        let next = if delta == 0 {
+            (cur + 1) % steps
+        } else {
+            (cur + delta).clamp(0, steps - 1)
+        } as u32;
+        s.training_ch = ch;
+        s.training[k] = Some(next);
+        s.training_dirty[k] = true;
+        if k == 0 && let Some((c, ref mut sh)) = s.want && c == ch {
+            sh.muscle = next;
+        }
+        next
+    };
+    format!("{}: {}/{steps} ({})", training_name(k), desired + 1, tr("press Apply changes"))
+}
+
+fn training_name(k: usize) -> &'static str {
+    [tr("Strength training"), tr("Cardio training"), tr("Focus training")][k]
+}
+
+pub fn training_slider(k: usize) -> (Option<usize>, usize) {
+    (S.lock().unwrap().training[k].map(|v| v as usize), TRAINING_STEPS[k])
+}
+
+pub fn training_label(k: usize) -> String {
+    let (val, steps) = training_slider(k);
+    let value = val.map_or_else(|| "—".into(), |level| format!("{}/{steps}", level + 1));
+    format!("{}: {value}", training_name(k))
 }

@@ -90,6 +90,31 @@ const SEE_THROUGH: usize = 33;
 pub const AGGRO: usize = 34;
 const FREECAM: usize = 35;
 const HIDE_HUD: usize = 36;
+static OBSERVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static GHOST_PED: std::sync::Mutex<Option<[u64; 2]>> = std::sync::Mutex::new(None);
+
+pub fn toggle_ghost() -> bool {
+    let on = !OBSERVER.load(Ordering::Relaxed);
+    if on {
+        ON.fetch_or(1 << FREECAM, Ordering::Relaxed);
+        OBSERVER.store(true, Ordering::Relaxed);
+    } else {
+        OBSERVER.store(false, Ordering::Relaxed);
+        ON.fetch_and(!(1 << FREECAM), Ordering::Relaxed);
+    }
+    on
+}
+
+fn ghost_visibility(ped: Option<[u64; 2]>) {
+    const VISIBLE: u64 = 0x37B2_7ED0_E86B_4B03;
+    let mut hidden = GHOST_PED.lock().unwrap();
+    if *hidden == ped { return; }
+    if let Some(old) = hidden.take() { ent(VISIBLE, old, &[1]); }
+    if let Some(ped) = ped && native(0x805B_FB35_0036_9134, &ped).is_some_and(|v| v[0] & 0xff != 0) {
+        ent(VISIBLE, ped, &[0]);
+        *hidden = Some(ped);
+    }
+}
 const FIRE_AMMO: usize = 37;
 const STRENGTH: usize = 38;
 pub const JETPACK: usize = 39;
@@ -123,7 +148,14 @@ const RESET_ENTITY_ALPHA: u64 = 0xB886_2654_8BB4_610B;
 const SEE_THROUGH_ALPHA: u64 = 110;
 pub static SPEED: AtomicU32 = AtomicU32::new(0x7fc0_0000);
 static TOP_SPEED: AtomicU32 = AtomicU32::new(0);
+pub static FUEL_FRAC: AtomicU32 = AtomicU32::new(0x7fc0_0000);
+static ENGINE_HEALTH: AtomicU32 = AtomicU32::new(0x447a_0000); // 1000.0f32
+static TANK_HEALTH: AtomicU32 = AtomicU32::new(0x447a_0000); // 1000.0f32
+static CLUSTER_FLAGS: AtomicU32 = AtomicU32::new(1); // bit0=engine_on, bit1=door_open
+static LAST_CAR_HANDLE: AtomicU64 = AtomicU64::new(0);
 static GAME_FIRST_PERSON: AtomicBool = AtomicBool::new(false);
+const IS_VEHICLE_ENGINE_ON: u64 = 0xD336_13CF_E552_CF8A;
+const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = 0x098A_5D55_219F_EBD4;
 const GET_VEHICLE_ESTIMATED_MAX_SPEED: u64 = 0x6EAD_60F4_01AD_0CBB;
 const IS_FIRST_PERSON_CAMERA_ACTIVE: u64 = 0xE391_F2AC_5DB3_E2CB;
 const CAM_SETTINGS: u64 = 0x0507_3C20;
@@ -413,6 +445,52 @@ pub fn gauge() -> Option<(f32, f32)> {
     (is_on(SPEEDO) && s.is_finite() && !fp).then(|| (s * 3.6, dial_top(top.max(s * 3.6))))
 }
 
+/// Live fuel fraction (`0.0..=1.0`) for the vehicle the player is currently driving,
+/// or `None` when on foot or when the vehicle has no fuel tank (e.g. bicycle).
+pub fn fuel_fraction() -> Option<f32> {
+    let f = f32::from_bits(FUEL_FRAC.load(Ordering::Relaxed));
+    (is_on(SPEEDO) && f.is_finite()).then(|| f.clamp(0.0, 1.0))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ClusterState {
+    pub fuel: Option<f32>,
+    pub infinite_fuel: bool,
+    pub engine_health: f32, // 0.0..=1000.0
+    pub tank_health: f32,   // 0.0..=1000.0
+    pub engine_on: bool,
+    pub door_open: bool,
+    pub ind_left: bool,
+    pub ind_right: bool,
+    pub hazards: bool,
+    pub lights_on: bool,
+    pub high_beam: bool,
+    pub nitrous: bool,
+}
+
+pub fn cluster() -> ClusterState {
+    let flags = CLUSTER_FLAGS.load(Ordering::Relaxed);
+    let hazards = crate::car::HAZARDS.load(Ordering::Relaxed);
+    ClusterState {
+        fuel: fuel_fraction(),
+        infinite_fuel: is_on(FUEL),
+        engine_health: f32::from_bits(ENGINE_HEALTH.load(Ordering::Relaxed)).clamp(0.0, 1000.0),
+        tank_health: f32::from_bits(TANK_HEALTH.load(Ordering::Relaxed)).clamp(0.0, 1000.0),
+        engine_on: (flags & 1) != 0,
+        door_open: (flags & 2) != 0,
+        ind_left: hazards || crate::car::IND_LEFT.load(Ordering::Relaxed),
+        ind_right: hazards || crate::car::IND_RIGHT.load(Ordering::Relaxed),
+        hazards,
+        lights_on: crate::car::LIGHT.load(Ordering::Relaxed) == 1,
+        high_beam: crate::car::HIGH_BEAM.load(Ordering::Relaxed),
+        nitrous: is_on(NITROUS),
+    }
+}
+
+pub fn infinite_fuel_on() -> bool {
+    is_on(FUEL)
+}
+
 fn dial_top(kmh: f32) -> f32 {
     [160.0, 200.0, 260.0, 320.0, 400.0].into_iter().find(|&m| m >= kmh * 1.05).unwrap_or(400.0)
 }
@@ -533,10 +611,37 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
             let v = car.and_then(|v| native(GET_ENTITY_SPEED, &v));
             SPEED.store(v.map_or(f32::NAN, |r| f32::from_bits(r[0] as u32)).to_bits(), Ordering::Relaxed);
             if let Some(car) = car {
+                if LAST_CAR_HANDLE.swap(car[0], Ordering::Relaxed) != car[0] {
+                    crate::car::reset_vehicle_signals();
+                }
                 if sticky {
                     TOP_SPEED.store(native(GET_VEHICLE_ESTIMATED_MAX_SPEED, &car).map_or(0, |r| r[0] as u32), Ordering::Relaxed);
                 }
+                let fuel_val = tank(car)
+                    .filter(|(_, cap)| cap.is_finite() && *cap > 0.01)
+                    .map(|(lvl, cap)| (lvl / cap).clamp(0.0, 1.0))
+                    .unwrap_or(f32::NAN);
+                FUEL_FRAC.store(fuel_val.to_bits(), Ordering::Relaxed);
+                let eng_h = native(crate::scriptthread::GET_VEHICLE_ENGINE_HEALTH, &car)
+                    .map(|r| f32::from_bits(r[0] as u32))
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(1000.0);
+                ENGINE_HEALTH.store(eng_h.to_bits(), Ordering::Relaxed);
+                let tank_h = native(crate::scriptthread::GET_VEHICLE_PETROL_TANK_HEALTH, &car)
+                    .map(|r| f32::from_bits(r[0] as u32))
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(1000.0);
+                TANK_HEALTH.store(tank_h.to_bits(), Ordering::Relaxed);
+                let eng_on = native(IS_VEHICLE_ENGINE_ON, &car).is_some_and(|r| r[0] & 0xff != 0);
+                let door_open = (0..6).any(|d| {
+                    native(GET_VEHICLE_DOOR_ANGLE_RATIO, &[car[0], car[1], d])
+                        .is_some_and(|r| f32::from_bits(r[0] as u32) > 0.1)
+                });
+                CLUSTER_FLAGS.store(u32::from(eng_on) | (u32::from(door_open) << 1), Ordering::Relaxed);
                 GAME_FIRST_PERSON.store(native(IS_FIRST_PERSON_CAMERA_ACTIVE, &[1, 0, 0]).is_some_and(|r| r[0] & 0xff != 0), Ordering::Relaxed);
+            } else {
+                LAST_CAR_HANDLE.store(0, Ordering::Relaxed);
+                FUEL_FRAC.store(f32::NAN.to_bits(), Ordering::Relaxed);
             }
         }
         SEE_THROUGH if sticky && !dev_off(DEV_ALPHA) => ent(SET_ENTITY_ALPHA, c.ped, &[SEE_THROUGH_ALPHA, 0]),
@@ -746,7 +851,10 @@ fn restore(i: usize, c: &Ctx) {
             native(CLEAR_GAMEPLAY_CAM_SCRIPT_STATE, &[]);
             native(SET_GAMEPLAY_CAM_BASE_VIEW_MODE, &[u64::from(VIEW_MODE.load(Ordering::Relaxed))]);
         }
-        SPEEDO => SPEED.store(f32::NAN.to_bits(), Ordering::Relaxed),
+        SPEEDO => {
+            SPEED.store(f32::NAN.to_bits(), Ordering::Relaxed);
+            FUEL_FRAC.store(f32::NAN.to_bits(), Ordering::Relaxed);
+        }
         SEE_THROUGH => ent(RESET_ENTITY_ALPHA, c.ped, &[]),
         FREECAM => cam_off(),
         JETPACK => jet_off(c.ped),
@@ -761,7 +869,7 @@ fn restore(i: usize, c: &Ctx) {
 pub fn tick() {
     hold_weather();
     let (on, done) = (ON.load(Ordering::Relaxed), DONE.load(Ordering::Relaxed));
-    if on == 0 && done == 0 && ONCE.load(Ordering::Relaxed) == 0 {
+    if on == 0 && done == 0 && ONCE.load(Ordering::Relaxed) == 0 && !OBSERVER.load(Ordering::Relaxed) && GHOST_PED.lock().unwrap().is_none() {
         return;
     }
     let Some(p) = native(PLAYER_PED_ID, &[]) else { return };
@@ -770,6 +878,9 @@ pub fn tick() {
     let veh = native(GET_VEHICLE_PED_IS_USING, &[ped[0], ped[1], 0]).map(|r| [r[0], r[1]]).filter(|v| v[0] != 0);
     let proofs = [(PROOFS, EXPLOSION_PROOF), (BULLET, BULLET_PROOF), (FIRE, FIRE_PROOF)].iter().filter(|(i, _)| on >> i & 1 == 1).fold(0, |a, (_, b)| a | b);
     let c = Ctx { ped, player, veh, proofs };
+    let ghost = OBSERVER.load(Ordering::Relaxed) && on >> FREECAM & 1 != 0;
+    if !ghost { OBSERVER.store(false, Ordering::Relaxed); }
+    ghost_visibility(ghost.then_some(ped));
     let once = ONCE.swap(0, Ordering::Relaxed);
     if let Some(v) = c.veh {
         if once & FLIP != 0 {

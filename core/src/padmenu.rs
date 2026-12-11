@@ -158,12 +158,79 @@ const BLOCKED: [&str; 16] = [
     "INPUT_SCRIPT_RDOWN", "INPUT_SCRIPT_RRIGHT", "INPUT_PHONE", "INPUT_JUMP",
 ];
 
+/// Camera look, mouse clicks, weapon scroll and pause inputs blocked every game frame while the
+/// Modern Neon Mouse Dashboard is open (plus a short post-close grace window).
+const MODERN_MOUSE_BLOCKED: &[&str] = &[
+    // Camera / mouse look (on foot, in vehicle, aircraft, sniper, frontend right stick)
+    "INPUT_LOOK_LR", "INPUT_LOOK_UD",
+    "INPUT_LOOK_UP_ONLY", "INPUT_LOOK_DOWN_ONLY", "INPUT_LOOK_LEFT_ONLY", "INPUT_LOOK_RIGHT_ONLY",
+    "INPUT_LOOK_BEHIND",
+    "INPUT_VEH_LOOK_LEFT", "INPUT_VEH_LOOK_RIGHT", "INPUT_VEH_LOOK_BEHIND",
+    "INPUT_VEH_MOUSE_CONTROL_OVERRIDE", "INPUT_VEH_FLY_MOUSE_CONTROL_OVERRIDE", "INPUT_VEH_SUB_MOUSE_CONTROL_OVERRIDE",
+    "INPUT_VEH_CIN_CAM", "INPUT_NEXT_CAMERA",
+    "INPUT_SNIPER_ZOOM", "INPUT_SNIPER_ZOOM_IN_ONLY", "INPUT_SNIPER_ZOOM_OUT_ONLY",
+    "INPUT_SNIPER_ZOOM_IN_SECONDARY", "INPUT_SNIPER_ZOOM_OUT_SECONDARY",
+    "INPUT_ACCURATE_AIM",
+    "INPUT_FRONTEND_RIGHT_AXIS_X", "INPUT_FRONTEND_RIGHT_AXIS_Y",
+    // Mouse buttons (fire, aim, melee, vehicle weapons, frontend accept/cancel)
+    "INPUT_ATTACK", "INPUT_ATTACK2", "INPUT_AIM",
+    "INPUT_MELEE_ATTACK_LIGHT", "INPUT_MELEE_ATTACK_HEAVY", "INPUT_MELEE_ATTACK_ALTERNATE",
+    "INPUT_MELEE_ATTACK1", "INPUT_MELEE_ATTACK2", "INPUT_MELEE_BLOCK",
+    "INPUT_VEH_ATTACK", "INPUT_VEH_ATTACK2", "INPUT_VEH_AIM",
+    "INPUT_VEH_PASSENGER_AIM", "INPUT_VEH_PASSENGER_ATTACK",
+    "INPUT_VEH_FLY_ATTACK", "INPUT_VEH_FLY_ATTACK2",
+    "INPUT_FRONTEND_LT", "INPUT_FRONTEND_RT", "INPUT_FRONTEND_ACCEPT", "INPUT_FRONTEND_CANCEL",
+    // Mouse wheel (weapon switch, wheel, radio)
+    "INPUT_SELECT_NEXT_WEAPON", "INPUT_SELECT_PREV_WEAPON",
+    "INPUT_NEXT_WEAPON", "INPUT_PREV_WEAPON",
+    "INPUT_WEAPON_WHEEL_UD", "INPUT_WEAPON_WHEEL_LR",
+    "INPUT_WEAPON_WHEEL_NEXT", "INPUT_WEAPON_WHEEL_PREV",
+    "INPUT_SELECT_WEAPON",
+    "INPUT_VEH_SELECT_NEXT_WEAPON", "INPUT_VEH_SELECT_PREV_WEAPON",
+    "INPUT_VEH_NEXT_RADIO", "INPUT_VEH_PREV_RADIO",
+    // Cursor / phone / pause (prevents ESC closing the trainer from opening the game pause menu)
+    "INPUT_CURSOR_ACCEPT", "INPUT_CURSOR_CANCEL",
+    "INPUT_CURSOR_X", "INPUT_CURSOR_Y",
+    "INPUT_CURSOR_SCROLL_UP", "INPUT_CURSOR_SCROLL_DOWN",
+    "INPUT_PHONE",
+    "INPUT_FRONTEND_PAUSE", "INPUT_FRONTEND_PAUSE_ALTERNATE",
+];
+
+/// Movement and action inputs additionally disabled while typing in a Modern UI search box.
+const MODERN_TYPING_BLOCKED: &[&str] = &[
+    "INPUT_MOVE_LR", "INPUT_MOVE_UD",
+    "INPUT_MOVE_UP_ONLY", "INPUT_MOVE_DOWN_ONLY", "INPUT_MOVE_LEFT_ONLY", "INPUT_MOVE_RIGHT_ONLY",
+    "INPUT_SPRINT", "INPUT_JUMP", "INPUT_ENTER", "INPUT_COVER", "INPUT_DUCK", "INPUT_RELOAD",
+    "INPUT_CONTEXT", "INPUT_CONTEXT_SECONDARY", "INPUT_DETONATE",
+    "INPUT_DROP_WEAPON", "INPUT_DROP_AMMO",
+    "INPUT_SPECIAL_ABILITY", "INPUT_SPECIAL_ABILITY_SECONDARY",
+    "INPUT_CHARACTER_WHEEL",
+    "INPUT_VEH_ACCELERATE", "INPUT_VEH_BRAKE", "INPUT_VEH_MOVE_LR", "INPUT_VEH_MOVE_UD",
+    "INPUT_VEH_EXIT", "INPUT_VEH_HANDBRAKE", "INPUT_VEH_HORN", "INPUT_VEH_HEADLIGHT",
+];
+
+fn hash_list(names: &[&str]) -> Vec<u64> {
+    names.iter().map(|n| u64::from(crate::garage::joaat(n))).collect()
+}
+
 pub fn frame() {
-    if !active() {
-        return;
+    if active() {
+        for name in BLOCKED {
+            crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[0, u64::from(crate::garage::joaat(name)), 1]);
+        }
     }
-    for name in BLOCKED {
-        crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[0, u64::from(crate::garage::joaat(name)), 1]);
+    if crate::menu::block_game_input() {
+        static MOUSE_HASHES: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+        for &h in MOUSE_HASHES.get_or_init(|| hash_list(MODERN_MOUSE_BLOCKED)) {
+            crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[0, h, 1]);
+            crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[2, h, 1]);
+        }
+        if crate::dashboard::is_typing() {
+            static TYPING_HASHES: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+            for &h in TYPING_HASHES.get_or_init(|| hash_list(MODERN_TYPING_BLOCKED)) {
+                crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[0, h, 1]);
+            }
+        }
     }
 }
 

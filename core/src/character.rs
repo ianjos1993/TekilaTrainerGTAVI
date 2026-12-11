@@ -89,10 +89,10 @@ pub fn pick_bond(k: usize) -> String {
                 }
                 release_bond();
             }
-            return format!("{} ({})", tr("relationship: the game decides"), bond_label());
+            return format!("{} ({})", tr("relationship: the game decides"), tr(bond_label()));
         }
         force_bond(k - 1);
-        format!("{} {} ({} {})", tr("relationship held at"), STATES[k - 1], tr("reads"), bond_label())
+        format!("{} {} ({} {})", tr("relationship held at"), tr(STATES[k - 1]), tr("reads"), tr(bond_label()))
     })
     .unwrap_or_else(|| tr("script thread not ready").into())
 }
@@ -180,12 +180,12 @@ pub fn pick_temper_for(c: usize, k: usize) -> String {
                 native(SET_TEMPER_VALUE, &[ch, f(v)]);
                 native(SET_TEMPER_CONDITION, &[ch, cond as u64]);
             }
-            return format!("{who}: the game decides ({})", temper_label(c));
+            return format!("{who}: {} ({})", tr("the game decides"), tr(temper_label(c)));
         }
         ORIG.lock().unwrap()[c].get_or_insert_with(|| (value(ch), condition(ch)));
         TEMPER[c].store(k, Ordering::Relaxed);
         let lv = force_temper(c, k - 1);
-        format!("{who}: {} held (level {lv}, value {:.0})", TEMPERS[k - 1], value(ch))
+        format!("{who}: {}", tr("{profile} held (level {level}, value {value})").replace("{profile}", tr(TEMPERS[k - 1])).replace("{level}", &lv.to_string()).replace("{value}", &format!("{:.0}", value(ch))))
     })
     .unwrap_or_else(|| tr("script thread not ready").into())
 }

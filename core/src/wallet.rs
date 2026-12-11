@@ -84,8 +84,13 @@ pub fn restore() {
 
 const CHARACTER_SLOTS: [u32; 2] = [0xDEA7_1BFA, 0xD07C_7F8D];
 const BANKS: u32 = 0x33D9_3B8C;
-const ACCOUNT: u32 = 0x00FC_0216;
-const BANK_SLOT: u32 = 0x9E5F_7B71;
+// Checking deposit box items, their cash slots, and per-box limits.
+const CHECKING_BOXES: [(u32, u32, i64); 4] = [
+    (0x2645_7c8e, 0x0068_54cf, 15_000),
+    (0x3389_4998, 0x81cc_2559, 85_000),
+    (0x00fc_0216, 0x9e5f_7b71, 400_000),
+    (0xdb44_180c, 0x33af_f5cf, 1_500_000),
+];
 
 pub static BALANCES: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
@@ -100,10 +105,35 @@ fn character_of(all: &[crate::garage::Item], mut p: u64) -> Option<usize> {
     None
 }
 
+fn checking_boxes(all: &[crate::garage::Item]) -> Vec<(u64, u32, i64)> {
+    CHECKING_BOXES.iter().flat_map(|&(hash, slot, cap)| {
+        all.iter().filter(move |item| item.hash == hash && all.iter().any(|parent| parent.ptr == item.parent && parent.hash == BANKS))
+            .map(move |item| (item.ptr, slot, cap))
+    }).collect()
+}
+
 fn bank_stacks(all: &[crate::garage::Item]) -> Vec<(u64, i64)> {
-    let hash_of = |p: u64| all.iter().find(|i| i.ptr == p).map_or(0, |i| i.hash);
-    let accts: Vec<u64> = all.iter().filter(|i| i.hash == ACCOUNT && hash_of(i.parent) == BANKS).map(|i| i.ptr).collect();
-    all.iter().filter(|i| i.hash == CASH && i.slot == BANK_SLOT && accts.contains(&i.parent)).map(|i| (i.ptr, read::<i64>(i.ptr + 0x18).unwrap_or(0))).collect()
+    let boxes = checking_boxes(all);
+    all.iter().filter(|item| item.hash == CASH && boxes.iter().any(|&(ptr, slot, _)| item.parent == ptr && item.slot == slot))
+        .map(|item| (item.ptr, read::<i64>(item.ptr + 0x18).unwrap_or(0))).collect()
+}
+
+pub fn fill_bank(g: &Game, ped: u64) -> Result<(i64, i64), String> {
+    let all = crate::garage::items(g, ped);
+    let boxes = checking_boxes(&all);
+    if boxes.is_empty() { return Err(tr("no bank account").into()); }
+    let before = bank_stacks(&all).iter().map(|entry| entry.1).sum();
+    for (ptr, slot, cap) in boxes {
+        let balance = all.iter().filter(|item| item.parent == ptr && item.hash == CASH && item.slot == slot)
+            .filter_map(|item| read::<i64>(item.ptr + 0x18)).sum::<i64>();
+        let amount = cap - balance.clamp(0, cap);
+        if amount > 0 {
+            crate::garage::create_stack(g, ped, ptr, slot, CASH, amount)?;
+        }
+    }
+    crate::nap(std::time::Duration::from_millis(500));
+    let after = bank_stacks(&crate::garage::items(g, ped)).iter().map(|entry| entry.1).sum();
+    Ok((before, after))
 }
 
 pub fn refresh(g: &Game) {
@@ -157,9 +187,11 @@ mod tests {
     fn walks_items() {
         use crate::garage::Item;
         let it = |ptr, hash, parent, slot| Item { ptr, hash, parent, slot };
-        let all = [it(1, 0x48C5_8E62, 0, 0), it(2, 0x4F31_C2D3, 1, CHARACTER_SLOTS[1]), it(3, 0x7B78_A969, 2, 0), it(4, 0xED7F_9A66, 3, 0), it(5, CASH, 4, SLOT), it(6, BANKS, 1, 0), it(7, ACCOUNT, 6, 0), it(8, CASH, 7, BANK_SLOT), it(9, CASH, 6, BANK_SLOT)];
+        let (account, bank_slot, _) = CHECKING_BOXES[0];
+        let all = [it(1, 0x48C5_8E62, 0, 0), it(2, 0x4F31_C2D3, 1, CHARACTER_SLOTS[1]), it(3, 0x7B78_A969, 2, 0), it(4, 0xED7F_9A66, 3, 0), it(5, CASH, 4, SLOT), it(6, BANKS, 1, 0), it(7, account, 6, 0), it(8, CASH, 7, bank_slot), it(9, CASH, 6, bank_slot)];
         assert_eq!(character_of(&all, 4), Some(1));
         assert_eq!(character_of(&all, 7), None);
+        assert_eq!(checking_boxes(&all), [(7, bank_slot, 15_000)]);
         assert_eq!(bank_stacks(&all).iter().map(|x| x.0).collect::<Vec<_>>(), [8]);
     }
 }

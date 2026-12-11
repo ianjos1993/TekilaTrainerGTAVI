@@ -173,7 +173,7 @@ pub fn tick(g: &Game) {
     if mask() & LOOT == 0 {
         LOOT_SEEN.lock().unwrap().clear();
     }
-    if mask() == 0 {
+    if mask() == 0 || crate::menu::recording() {
         *TAGS.lock().unwrap() = None;
         return;
     }
@@ -471,7 +471,7 @@ unsafe fn render(g: &Game, h: HWND, s: &mut Surface, origin: POINT, full: bool) 
 fn run(g: Game) {
     unsafe {
         let inst = GetModuleHandleW(std::ptr::null());
-        let class: Vec<u16> = "worldsmith_esp".encode_utf16().chain([0]).collect();
+        let class: Vec<u16> = "unbk_trainer_esp".encode_utf16().chain([0]).collect();
         let wc = WNDCLASSW { lpfnWndProc: Some(DefWindowProcW), hInstance: inst, lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
         RegisterClassW(&wc);
         let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;

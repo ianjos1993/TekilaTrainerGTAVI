@@ -16,7 +16,7 @@ fn wide(p: &Path) -> Vec<u16> {
 }
 
 fn log(dir: &Path, text: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("worldsmith.log")) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("unbk-trainer.log")) {
         let secs = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
         let _ = writeln!(f, "[{secs:.3}] loader: {text}");
     }
@@ -34,11 +34,12 @@ extern "system" fn DllMain(module: HINSTANCE, reason: u32, _: *mut core::ffi::c_
 }
 
 fn core_path(dir: &Path) -> PathBuf {
-    std::fs::read_to_string(dir.join("worldsmith.dev"))
+    std::fs::read_to_string(dir.join("unbk-trainer.dev"))
+        .or_else(|_| std::fs::read_to_string(dir.join("worldsmith.dev")))
         .ok()
         .map(|s| PathBuf::from(s.trim()))
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| dir.join("worldsmith").join("worldsmith_core.dll"))
+        .unwrap_or_else(|| dir.join("unbk-trainer").join("unbk_trainer_core.dll"))
 }
 
 struct Loaded {
@@ -68,7 +69,7 @@ fn load(dir: &Path, src: &Path, live: &Path, n: u32) -> Result<Loaded, String> {
 }
 
 #[cfg(feature = "embed")]
-const EMBEDDED_CORE: Option<&[u8]> = Some(include_bytes!(env!("WORLDSMITH_CORE")));
+const EMBEDDED_CORE: Option<&[u8]> = Some(include_bytes!(env!("UNBK_TRAINER_CORE")));
 #[cfg(not(feature = "embed"))]
 const EMBEDDED_CORE: Option<&[u8]> = None;
 
@@ -127,14 +128,15 @@ fn writable(dir: &Path) -> bool {
 }
 
 fn data_dir(dll_dir: &Path) -> PathBuf {
-    if dll_dir.join("worldsmith.dev").exists() {
+    if dll_dir.join("unbk-trainer.dev").exists() || dll_dir.join("worldsmith.dev").exists() {
         return dll_dir.to_path_buf();
     }
     let legacy = dll_dir.join("worldsmith");
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let home = env("WORLDSMITH_DATA_DIR")
-        .or_else(|| env("LOCALAPPDATA").map(|p| p.join("worldsmith")).filter(|p| writable(p)))
-        .or_else(|| env("USERPROFILE").map(|p| p.join(r"AppData\LocalLow\worldsmith")).filter(|p| writable(p)))
+    let home = env("UNBK_TRAINER_DATA_DIR")
+        .or_else(|| env("WORLDSMITH_DATA_DIR"))
+        .or_else(|| env("LOCALAPPDATA").map(|p| p.join("UnBK Trainer")).filter(|p| writable(p)))
+        .or_else(|| env("USERPROFILE").map(|p| p.join(r"AppData\LocalLow\UnBK Trainer")).filter(|p| writable(p)))
         .unwrap_or_else(|| legacy.clone());
     if home != legacy && legacy.is_dir() && !home.join("settings.txt").exists() {
         copy_tree(&legacy, &home);
@@ -158,7 +160,7 @@ fn copy_tree(from: &Path, to: &Path) {
 fn first_in_process() -> bool {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    let name: Vec<u16> = format!("Local\\worldsmith-loader-{}", std::process::id()).encode_utf16().chain([0]).collect();
+    let name: Vec<u16> = format!("Local\\unbk-trainer-loader-{}", std::process::id()).encode_utf16().chain([0]).collect();
     let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     h.is_null() || unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
 }
@@ -168,13 +170,13 @@ fn run(me: PathBuf) {
     let dir = data_dir(&dll_dir);
     let _ = std::fs::create_dir_all(&dir);
     if !first_in_process() {
-        log(&dir, &format!("{} stays idle: another worldsmith already runs in this process", me.display()));
+        log(&dir, &format!("{} stays idle: another UnBK Trainer already runs in this process", me.display()));
         return;
     }
     if EMBEDDED_CORE.is_some() {
         clean_old_install(&dll_dir);
     }
-    let live = std::env::temp_dir().join("worldsmith-live");
+    let live = std::env::temp_dir().join("unbk-trainer-live");
     let _ = std::fs::create_dir_all(&live);
     if let Ok(old) = std::fs::read_dir(&live) {
         for e in old.flatten() {

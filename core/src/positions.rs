@@ -17,11 +17,56 @@ struct Slot {
 
 static SLOTS: Mutex<[Option<Slot>; COUNT]> = Mutex::new([None; COUNT]);
 
+static LAST_TELEPORT: Mutex<Option<(u64, [f32; 3])>> = Mutex::new(None);
+
+pub fn teleport(g: &Game, entity: u64, destination: [f32; 3]) -> bool {
+    let mut last = LAST_TELEPORT.lock().unwrap();
+    let origin = crate::game::world_position(entity);
+    if !crate::spawn::teleport(g, entity, destination) {
+        return false;
+    }
+    *last = origin.map(|position| (entity, position));
+    true
+}
+
+pub fn undo(g: &Game, ped: u64) -> String {
+    let (entity, _) = crate::menu::carried(g, ped);
+    let mut last = LAST_TELEPORT.lock().unwrap();
+    let Some((_, origin)) = last.filter(|(previous, _)| *previous == entity) else {
+        return tr("No teleport to undo for this character or vehicle").into();
+    };
+    if !crate::spawn::teleport(g, entity, origin) {
+        return tr("teleport failed").into();
+    }
+    *last = None;
+    tr("Returned to the previous position").into()
+}
+
+static NAMES: Mutex<[Option<String>; COUNT]> = Mutex::new([const { None }; COUNT]);
+
+pub fn rename_from_input(input: &str) -> String {
+    let (index, name) = input.split_once(' ').unwrap_or_default();
+    let Some(k) = index.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&n| n < COUNT) else {
+        return tr("Invalid slot or name").into();
+    };
+    let name = name.trim();
+    if name.is_empty() || SLOTS.lock().unwrap()[k].is_none() {
+        return tr("Invalid slot or name").into();
+    }
+    NAMES.lock().unwrap()[k] = Some(name.to_string());
+    crate::settings::save();
+    label(k)
+}
+
 pub fn to_settings() -> String {
-    SLOTS.lock().unwrap().iter().enumerate().filter_map(|(k, s)| s.map(|s| format!("slot{}={},{},{},{},{}\n", k + 1, s.p[0], s.p[1], s.p[2], s.heading, u8::from(s.car)))).collect()
+    let positions: String = SLOTS.lock().unwrap().iter().enumerate().filter_map(|(k, s)| s.map(|s| format!("slot{}={},{},{},{},{}\n", k + 1, s.p[0], s.p[1], s.p[2], s.heading, u8::from(s.car)))).collect();
+    positions + &NAMES.lock().unwrap().iter().enumerate().filter_map(|(k, n)| n.as_ref().map(|n| format!("slotname{}={n}\n", k + 1))).collect::<String>()
 }
 
 pub fn from_settings(get: &dyn Fn(&str) -> Option<String>) {
+    for (k, name) in NAMES.lock().unwrap().iter_mut().enumerate() {
+        *name = get(&format!("slotname{}", k + 1));
+    }
     let mut slots = SLOTS.lock().unwrap();
     for (k, s) in slots.iter_mut().enumerate() {
         *s = get(&format!("slot{}", k + 1)).and_then(|v| parse(&v));
@@ -39,6 +84,9 @@ fn parse(v: &str) -> Option<Slot> {
 }
 
 pub fn label(k: usize) -> String {
+    if let Some(name) = NAMES.lock().unwrap().get(k).cloned().flatten() {
+        return format!("{} {}: {name}", tr("Slot"), k + 1);
+    }
     match SLOTS.lock().unwrap().get(k).copied().flatten() {
         Some(s) => format!("{} {}: {:.0}, {:.0}{}", tr("Slot"), k + 1, s.p[0], s.p[1], if s.car { format!(" {}", tr("(car)")) } else { String::new() }),
         None => format!("{} {}: {}", tr("Slot"), k + 1, tr("empty")),
@@ -51,7 +99,7 @@ pub fn activate(g: &Game, k: usize, over: bool) -> String {
     let saved = SLOTS.lock().unwrap().get(k).copied().flatten();
     match saved {
         Some(s) if !over => {
-            if !crate::spawn::teleport(g, e, s.p) {
+            if !teleport(g, e, s.p) {
                 return tr("teleport failed").into();
             }
             crate::scriptthread::entity_cmd(g.base, e, SET_ENTITY_HEADING, &[u64::from(s.heading.to_bits())]);

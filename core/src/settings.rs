@@ -11,7 +11,7 @@ static LAST: Mutex<String> = Mutex::new(String::new());
 fn current() -> String {
     let b = |f: &AtomicBool| u8::from(f.load(Ordering::Relaxed));
     format!(
-        "toggles={:x}\npeople={}\ntraffic={}\ngod={}\nammo={}\nstamina={}\nnever_wanted={}\nmenu_corner={}\nfly_speed={}\nguards={}\nbody_physics={}\nbody_physics2={}\nkey_open={:x}\nkey_act={:x}\nvignette={}\nlang={}\nlang_chosen=1\nkey_fp={:x}\npad_first_person={:x}\n",
+        "toggles={:x}\npeople={}\ntraffic={}\ngod={}\nammo={}\nstamina={}\nnever_wanted={}\nmenu_corner={}\nmodern_ui={}\ndash_dock={}\nspeedo_init=1\nfly_speed={}\nguards={}\nbody_physics={}\nbody_physics2={}\nkey_open={:x}\nkey_act={:x}\nvignette={}\nlang={}\nlang_chosen=1\nkey_fp={:x}\npad_first_person={:x}\n",
         crate::toggles::bits(),
         crate::toggles::LEVEL[0].load(Ordering::Relaxed),
         crate::toggles::LEVEL[1].load(Ordering::Relaxed),
@@ -20,6 +20,8 @@ fn current() -> String {
         b(&crate::player::STAMINA),
         b(&crate::wanted::NEVER),
         crate::menu::CORNER.load(Ordering::Relaxed),
+        b(&crate::dashboard::MODERN_UI),
+        crate::dashboard::DOCK.load(Ordering::Relaxed),
         crate::toggles::FLY_SPEED.load(Ordering::Relaxed),
         crate::people::GUARD_COUNT.load(Ordering::Relaxed),
         crate::jiggle::LEVEL[0].load(Ordering::Relaxed),
@@ -74,7 +76,11 @@ pub fn load(g: &Game) {
     let on = |k: &str| get(k) == Some("1");
     let bits = get("toggles").and_then(|v| u64::from_str_radix(v, 16).ok()).unwrap_or(0);
     let old_bond = bits >> crate::toggles::BOND & 1 == 1;
+    // Enable neon speedometer by default once when migrating to the speedometer release.
+    let bits = if get("speedo_init") != Some("1") { bits | (1u64 << 31) } else { bits };
     crate::toggles::set_bits(bits & !(1 << crate::toggles::BOND));
+    crate::dashboard::MODERN_UI.store(get("modern_ui") != Some("0"), Ordering::Relaxed);
+    crate::dashboard::DOCK.store(get("dash_dock").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1) % 3, Ordering::Relaxed);
     crate::toggles::set_vignette(get("vignette").and_then(|v| v.parse().ok()).unwrap_or(usize::from(bits >> crate::toggles::VIGNETTE_BIT & 1 == 1)));
     if let Some(k) = get("guards").and_then(|v| v.parse::<usize>().ok()) {
         crate::people::GUARD_COUNT.store(k % crate::people::GUARD_SIZES.len(), Ordering::Relaxed);
@@ -110,7 +116,7 @@ pub fn load(g: &Game) {
     }
     let saved = get("lang").filter(|c| get("lang_chosen") == Some("1") || !c.eq_ignore_ascii_case("en"));
     let detected = saved.is_none();
-    crate::lang::set_code(saved.unwrap_or_else(|| crate::lang::detect()));
+    crate::lang::set_code(saved.unwrap_or("pt-BR"));
     if let Some(k) = get("key_fp").and_then(|v| u16::from_str_radix(v, 16).ok()).filter(|&v| v < 0xff) {
         crate::hotkey::KEY_FP.store(k, Ordering::Relaxed);
     }

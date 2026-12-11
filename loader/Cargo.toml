@@ -1,11 +1,12 @@
 [package]
-name = "worldsmith"
+name = "unbk-trainer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [lib]
+name = "unbk_trainer"
 crate-type = ["cdylib"]
 
 [features]

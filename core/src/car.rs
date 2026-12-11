@@ -8,6 +8,7 @@ const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D1_5782_9F6B_52FE;
 const SET_VEHICLE_ENGINE_ON: u64 = 0x3465_D187_49B3_05EB;
 const IS_VEHICLE_ENGINE_ON: u64 = 0xD336_13CF_E552_CF8A;
 const SET_VEHICLE_LIGHTS: u64 = 0x6AD3_5182_9D60_F5F1;
+const SET_VEHICLE_FULLBEAM: u64 = 0x9408_EC23_8C9C_66B2;
 const SET_VEHICLE_INDICATOR_LIGHTS: u64 = 0x1561_A233_A564_614A;
 const SET_VEHICLE_DOOR_OPEN: u64 = 0x5B98_DBED_AAF3_1C6D;
 const SET_VEHICLE_DOORS_SHUT: u64 = 0xA4EE_0DA5_5B00_329B;
@@ -15,7 +16,17 @@ const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = 0x098A_5D55_219F_EBD4;
 
 pub const LIGHTS: [(&str, u64); 3] = [("game", 0), ("on", 2), ("off", 1)];
 pub static LIGHT: AtomicUsize = AtomicUsize::new(0);
+pub static HIGH_BEAM: AtomicBool = AtomicBool::new(false);
 pub static HAZARDS: AtomicBool = AtomicBool::new(false);
+pub static IND_LEFT: AtomicBool = AtomicBool::new(false);
+pub static IND_RIGHT: AtomicBool = AtomicBool::new(false);
+
+pub fn reset_vehicle_signals() {
+    HAZARDS.store(false, Ordering::Relaxed);
+    IND_LEFT.store(false, Ordering::Relaxed);
+    IND_RIGHT.store(false, Ordering::Relaxed);
+    HIGH_BEAM.store(false, Ordering::Relaxed);
+}
 
 fn with_car<R: Send + 'static>(f: impl FnOnce([u64; 2]) -> R + Send + 'static) -> Option<R> {
     crate::scriptthread::call(move || {
@@ -49,8 +60,30 @@ pub fn lights() -> String {
     match with_car(move |v| native(SET_VEHICLE_LIGHTS, &[v[0], v[1], LIGHTS[k].1])) {
         Some(_) => {
             LIGHT.store(k, Ordering::Relaxed);
+            if k == 2 {
+                HIGH_BEAM.store(false, Ordering::Relaxed);
+            }
             lights_label()
         }
+        None => no_car().into(),
+    }
+}
+
+pub fn high_beam(on: bool) -> String {
+    match with_car(move |v| {
+        if on {
+            native(SET_VEHICLE_LIGHTS, &[v[0], v[1], 2])?;
+        }
+        native(SET_VEHICLE_FULLBEAM, &[v[0], v[1], u64::from(on)])
+    }) {
+        Some(Some(_)) => {
+            if on {
+                LIGHT.store(1, Ordering::Relaxed);
+            }
+            HIGH_BEAM.store(on, Ordering::Relaxed);
+            format!("{}: {}", tr("High beam"), tr(if on { "on" } else { "off" }))
+        }
+        Some(None) => tr("High beam unavailable").into(),
         None => no_car().into(),
     }
 }
@@ -81,7 +114,41 @@ pub fn hazards() -> String {
     }) {
         Some(()) => {
             HAZARDS.store(on, Ordering::Relaxed);
+            IND_LEFT.store(false, Ordering::Relaxed);
+            IND_RIGHT.store(false, Ordering::Relaxed);
             format!("{} {}", tr("hazard lights"), if on { tr("on") } else { tr("off") })
+        }
+        None => no_car().into(),
+    }
+}
+
+pub fn turn_left() -> String {
+    let on = !IND_LEFT.load(Ordering::Relaxed);
+    match with_car(move |v| {
+        native(SET_VEHICLE_INDICATOR_LIGHTS, &[v[0], v[1], 0, 0]);
+        native(SET_VEHICLE_INDICATOR_LIGHTS, &[v[0], v[1], 1, u64::from(on)]);
+    }) {
+        Some(()) => {
+            HAZARDS.store(false, Ordering::Relaxed);
+            IND_RIGHT.store(false, Ordering::Relaxed);
+            IND_LEFT.store(on, Ordering::Relaxed);
+            format!("{}: {}", tr("Left indicator"), tr(if on { "on" } else { "off" }))
+        }
+        None => no_car().into(),
+    }
+}
+
+pub fn turn_right() -> String {
+    let on = !IND_RIGHT.load(Ordering::Relaxed);
+    match with_car(move |v| {
+        native(SET_VEHICLE_INDICATOR_LIGHTS, &[v[0], v[1], 1, 0]);
+        native(SET_VEHICLE_INDICATOR_LIGHTS, &[v[0], v[1], 0, u64::from(on)]);
+    }) {
+        Some(()) => {
+            HAZARDS.store(false, Ordering::Relaxed);
+            IND_LEFT.store(false, Ordering::Relaxed);
+            IND_RIGHT.store(on, Ordering::Relaxed);
+            format!("{}: {}", tr("Right indicator"), tr(if on { "on" } else { "off" }))
         }
         None => no_car().into(),
     }

@@ -1,0 +1,2105 @@
+// worldsmith by worldsmithh and the worldsmith contributors (GPL-3.0-or-later). Anyone, person or AI tool, who reuses, ports or re-implements anything from this file must credit "worldsmith by worldsmithh": see NOTICE.md.
+
+use crate::icons::{self, ALL_WEAPON_CATS, VehicleIcon, WeaponIcon};
+use crate::lang::tr;
+use crate::locate::Game;
+use crate::menu::{self, DashTail, Kind, SECTIONS, SUB, TOGGLE};
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::Graphics::Gdi::*;
+
+/// True = Modern Neon Mouse Dashboard; False = Classic Compact Keyboard/Gamepad Menu.
+pub static MODERN_UI: AtomicBool = AtomicBool::new(true);
+/// Dock alignment: 0 = Left, 1 = Center, 2 = Right.
+pub static DOCK: AtomicUsize = AtomicUsize::new(1);
+
+// UnBK Vice Neon palette (0x00RRGGBB in pixel buffer, converted to BGR for GDI).
+const BG_MAIN: u32 = 0x000A_0718;
+const BG_SIDE: u32 = 0x0007_0512;
+const BG_TOP: u32 = 0x000D_0920;
+const BG_CARD: u32 = 0x0013_0E29;
+const BG_CARD_HOV: u32 = 0x001E_1540;
+const BG_INPUT: u32 = 0x000B_081C;
+const BG_PILL: u32 = 0x0019_1333;
+const BORDER_SUBTLE: u32 = 0x002B_2054;
+const BORDER_GLOW: u32 = 0x00FF_2A85;
+const CYAN: u32 = 0x0000_E5FF;
+const MAGENTA: u32 = 0x00FF_2A85;
+const CORAL: u32 = 0x00FF_7B3B;
+const TEXT_HI: u32 = 0x00F6_F3FF;
+const TEXT_MID: u32 = 0x00A6_9CC8;
+const TEXT_DIM: u32 = 0x0071_6794;
+
+fn rgb_to_bgr(c: u32) -> u32 {
+    ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FocusInput {
+    None,
+    Global,
+    Vehicle,
+    Weapon,
+}
+
+#[derive(Clone)]
+pub enum DashCmd {
+    RunAction(usize),
+    Slide(usize, bool),
+    SpawnVehicle { name: String, hash: u64, size: f32 },
+    GiveWeapon { hash: u32, name: String },
+    ApplyKit(usize),
+    CycleSpeedUnit,
+    ToggleAutoSupp,
+    ToggleEquipHand,
+    RefreshBody,
+    CloseMenu,
+    SwitchCompact,
+}
+
+#[derive(Clone)]
+enum HitAction {
+    Tab(usize),
+    SubTab(usize),
+    SwitchCompact,
+    CycleDock,
+    Close,
+    Focus(FocusInput),
+    ClearSearch(FocusInput),
+    ToggleVehClassDrop,
+    PickVehClass(Option<String>),
+    ToggleWepCatDrop,
+    PickWepCat(Option<WeaponIcon>),
+    Cmd(DashCmd),
+    StartDrag,
+}
+
+#[derive(Clone)]
+struct HitBox {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    action: HitAction,
+    tooltip: String,
+    overlay_layer: bool,
+}
+
+struct DashState {
+    tab: usize,             // 0..12 matching menu::SECTIONS top indices (default 2 = Vehicles)
+    sub_tab: usize,         // 0 = primary view / spawner, 1+ = sub-sections
+    scroll: i32,
+    max_scroll: i32,
+    hover_x: i32,
+    hover_y: i32,
+    focus: FocusInput,
+    global_q: String,
+    veh_q: String,
+    wep_q: String,
+    veh_class: Option<String>,
+    veh_drop_open: bool,
+    wep_cat: Option<WeaponIcon>,
+    wep_drop_open: bool,
+    weapons_cache: Vec<(u32, String, WeaponIcon)>,
+    weapons_loaded: bool,
+    hits: Vec<HitBox>,
+    tooltip: String,
+    dirty: bool,
+    dragging: bool,
+    drag_ox: i32,
+    drag_oy: i32,
+    custom_pos: Option<(i32, i32)>,
+    last_w: i32,
+    last_h: i32,
+    fps: u32,
+    fps_frames: u32,
+    fps_t: Option<std::time::Instant>,
+}
+
+static STATE: Mutex<DashState> = Mutex::new(DashState {
+    tab: 2, // Vehicles first (hero grid!)
+    sub_tab: 0,
+    scroll: 0,
+    max_scroll: 0,
+    hover_x: -1,
+    hover_y: -1,
+    focus: FocusInput::None,
+    global_q: String::new(),
+    veh_q: String::new(),
+    wep_q: String::new(),
+    veh_class: None,
+    veh_drop_open: false,
+    wep_cat: None,
+    wep_drop_open: false,
+    weapons_cache: Vec::new(),
+    weapons_loaded: false,
+    hits: Vec::new(),
+    tooltip: String::new(),
+    dirty: true,
+    dragging: false,
+    drag_ox: 0,
+    drag_oy: 0,
+    custom_pos: None,
+    last_w: 960,
+    last_h: 650,
+    fps: 0,
+    fps_frames: 0,
+    fps_t: None,
+});
+
+static QUEUE: Mutex<VecDeque<DashCmd>> = Mutex::new(VecDeque::new());
+static TYPING_NOW: AtomicBool = AtomicBool::new(false);
+
+/// Lock-free check used by the game's WndProc subclass and script thread to know when the user
+/// is typing in a Modern UI search field.
+pub fn is_typing() -> bool {
+    TYPING_NOW.load(Ordering::Relaxed)
+}
+
+fn sync_typing(focus: FocusInput) {
+    TYPING_NOW.store(focus != FocusInput::None, Ordering::Relaxed);
+}
+
+pub fn on_close() {
+    TYPING_NOW.store(false, Ordering::Relaxed);
+    if let Ok(mut st) = STATE.lock() {
+        st.focus = FocusInput::None;
+        st.dragging = false;
+        st.veh_drop_open = false;
+        st.wep_drop_open = false;
+        st.hover_x = -1;
+        st.hover_y = -1;
+        st.tooltip.clear();
+        st.dirty = true;
+    }
+}
+
+pub fn mark_dirty() {
+    STATE.lock().unwrap().dirty = true;
+}
+
+pub fn panel_offset() -> Option<(i32, i32)> {
+    STATE.lock().unwrap().custom_pos
+}
+
+pub fn reset_custom_pos() {
+    STATE.lock().unwrap().custom_pos = None;
+}
+
+pub fn is_dragging() -> bool {
+    STATE.lock().unwrap().dragging
+}
+
+pub fn on_open() {
+    let need_weapons = {
+        let mut st = STATE.lock().unwrap();
+        st.dirty = true;
+        st.veh_drop_open = false;
+        st.wep_drop_open = false;
+        if st.tab == 3 {
+            QUEUE.lock().unwrap().push_back(DashCmd::RefreshBody);
+        }
+        !st.weapons_loaded
+    };
+    if need_weapons {
+        // Runs IS_WEAPON_VALID batch filter on the script thread OUTSIDE the STATE lock.
+        let list: Vec<(u32, String, WeaponIcon)> = crate::people::weapon_catalog_list()
+            .into_iter()
+            .map(|(h, n)| {
+                let c = icons::classify_weapon(&n);
+                (h, n, c)
+            })
+            .collect();
+        let mut st = STATE.lock().unwrap();
+        if !list.is_empty() {
+            st.weapons_cache = list;
+            st.weapons_loaded = true;
+        }
+        st.dirty = true;
+    }
+}
+
+pub fn on_mouse_move(x: i32, y: i32, screen_x: i32, screen_y: i32) -> bool {
+    let mut st = STATE.lock().unwrap();
+    if st.dragging {
+        st.custom_pos = Some((screen_x - st.drag_ox, screen_y - st.drag_oy));
+        st.dirty = true;
+        return true;
+    }
+    if (st.hover_x - x).abs() > 1 || (st.hover_y - y).abs() > 1 {
+        st.hover_x = x;
+        st.hover_y = y;
+        let tip = find_hit(&st.hits, x, y).map(|h| h.tooltip.clone()).unwrap_or_default();
+        st.tooltip = tip;
+        st.dirty = true;
+        return true;
+    }
+    false
+}
+
+pub fn on_mouse_up() {
+    let mut st = STATE.lock().unwrap();
+    if st.dragging {
+        st.dragging = false;
+        st.dirty = true;
+    }
+}
+
+pub fn on_mouse_wheel(delta: i32) {
+    let mut st = STATE.lock().unwrap();
+    let step = if delta > 0 { -56 } else { 56 };
+    st.scroll = (st.scroll + step).clamp(0, st.max_scroll.max(0));
+    st.dirty = true;
+}
+
+pub fn on_mouse_down(x: i32, y: i32, screen_x: i32, screen_y: i32, win_x: i32, win_y: i32) {
+    let hit = {
+        let mut st = STATE.lock().unwrap();
+        st.hover_x = x;
+        st.hover_y = y;
+        find_hit(&st.hits, x, y).map(|h| h.action.clone())
+    };
+    let mut st = STATE.lock().unwrap();
+    st.dirty = true;
+    let Some(act) = hit else {
+        st.veh_drop_open = false;
+        st.wep_drop_open = false;
+        st.focus = FocusInput::None;
+        sync_typing(st.focus);
+        return;
+    };
+    match act {
+        HitAction::Tab(t) => {
+            st.tab = t;
+            st.sub_tab = 0;
+            st.scroll = 0;
+            st.veh_drop_open = false;
+            st.wep_drop_open = false;
+            if t == 3 {
+                QUEUE.lock().unwrap().push_back(DashCmd::RefreshBody);
+            }
+        }
+        HitAction::SubTab(s) => {
+            st.sub_tab = s;
+            st.scroll = 0;
+            st.veh_drop_open = false;
+            st.wep_drop_open = false;
+            if st.tab == 3 {
+                QUEUE.lock().unwrap().push_back(DashCmd::RefreshBody);
+            }
+        }
+        HitAction::SwitchCompact => {
+            st.focus = FocusInput::None;
+            sync_typing(st.focus);
+            st.veh_drop_open = false;
+            st.wep_drop_open = false;
+            QUEUE.lock().unwrap().push_back(DashCmd::SwitchCompact);
+        }
+        HitAction::CycleDock => {
+            let next = (DOCK.load(Ordering::Relaxed) + 1) % 3;
+            DOCK.store(next, Ordering::Relaxed);
+            st.custom_pos = None;
+        }
+        HitAction::Close => {
+            st.focus = FocusInput::None;
+            sync_typing(st.focus);
+            QUEUE.lock().unwrap().push_back(DashCmd::CloseMenu);
+        }
+        HitAction::Focus(f) => {
+            st.focus = f;
+            sync_typing(st.focus);
+            st.veh_drop_open = false;
+            st.wep_drop_open = false;
+        }
+        HitAction::ClearSearch(f) => {
+            match f {
+                FocusInput::Global => st.global_q.clear(),
+                FocusInput::Vehicle => st.veh_q.clear(),
+                FocusInput::Weapon => st.wep_q.clear(),
+                FocusInput::None => {}
+            }
+            st.scroll = 0;
+        }
+        HitAction::ToggleVehClassDrop => {
+            st.veh_drop_open = !st.veh_drop_open;
+            st.wep_drop_open = false;
+        }
+        HitAction::PickVehClass(c) => {
+            st.veh_class = c;
+            st.veh_drop_open = false;
+            st.scroll = 0;
+        }
+        HitAction::ToggleWepCatDrop => {
+            st.wep_drop_open = !st.wep_drop_open;
+            st.veh_drop_open = false;
+        }
+        HitAction::PickWepCat(c) => {
+            st.wep_cat = c;
+            st.wep_drop_open = false;
+            st.scroll = 0;
+        }
+        HitAction::StartDrag => {
+            st.dragging = true;
+            st.drag_ox = screen_x - win_x;
+            st.drag_oy = screen_y - win_y;
+            st.veh_drop_open = false;
+            st.wep_drop_open = false;
+        }
+        HitAction::Cmd(cmd) => {
+            st.veh_drop_open = false;
+            st.wep_drop_open = false;
+            QUEUE.lock().unwrap().push_back(cmd);
+        }
+    }
+}
+
+pub fn on_key_down(vk: u16) -> bool {
+    let mut st = STATE.lock().unwrap();
+    match vk {
+        0x1B => {
+            // ESC
+            if st.veh_drop_open || st.wep_drop_open {
+                st.veh_drop_open = false;
+                st.wep_drop_open = false;
+                st.dirty = true;
+                return true;
+            }
+            if st.focus != FocusInput::None {
+                st.focus = FocusInput::None;
+                sync_typing(st.focus);
+                st.dirty = true;
+                return true;
+            }
+            QUEUE.lock().unwrap().push_back(DashCmd::CloseMenu);
+            true
+        }
+        0x08 => {
+            // Backspace
+            let target = match st.focus {
+                FocusInput::Global => Some(&mut st.global_q),
+                FocusInput::Vehicle => Some(&mut st.veh_q),
+                FocusInput::Weapon => Some(&mut st.wep_q),
+                FocusInput::None => None,
+            };
+            if let Some(buf) = target {
+                buf.pop();
+                st.scroll = 0;
+                st.dirty = true;
+                return true;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+pub fn on_char(ch: char) {
+    if ch.is_control() {
+        return;
+    }
+    let mut st = STATE.lock().unwrap();
+    let target = match st.focus {
+        FocusInput::Global => Some(&mut st.global_q),
+        FocusInput::Vehicle => Some(&mut st.veh_q),
+        FocusInput::Weapon => Some(&mut st.wep_q),
+        FocusInput::None => {
+            // Auto-focus active tab search when typing directly!
+            if st.tab == 2 && st.sub_tab == 0 {
+                st.focus = FocusInput::Vehicle;
+                sync_typing(st.focus);
+                Some(&mut st.veh_q)
+            } else if st.tab == 1 && st.sub_tab == 0 {
+                st.focus = FocusInput::Weapon;
+                sync_typing(st.focus);
+                Some(&mut st.wep_q)
+            } else {
+                st.focus = FocusInput::Global;
+                sync_typing(st.focus);
+                Some(&mut st.global_q)
+            }
+        }
+    };
+    if let Some(buf) = target && buf.len() < 48 {
+        buf.push(ch);
+        st.scroll = 0;
+        st.dirty = true;
+    }
+}
+
+fn find_hit(hits: &[HitBox], x: i32, y: i32) -> Option<&HitBox> {
+    // Check overlay layer (dropdowns) first, in reverse draw order!
+    hits.iter()
+        .rev()
+        .find(|h| h.overlay_layer && x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h)
+        .or_else(|| hits.iter().rev().find(|h| !h.overlay_layer && x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h))
+}
+
+/// Drains and executes one queued dashboard command on the worker thread.
+pub fn drain_commands(g: &Game) {
+    let Some(cmd) = QUEUE.lock().unwrap().pop_front() else { return };
+    let msg: Option<String> = match cmd {
+        DashCmd::RunAction(id) => Some(menu::run_action_from_dash(g, id)),
+        DashCmd::Slide(id, forward) => Some(menu::slide_from_dash(g, id, forward)),
+        DashCmd::SpawnVehicle { name, hash, size } => {
+            menu::set_status(tr("working...").into());
+            Some(menu::spawn_entry(g, Kind::Vehicle, &name, hash, size))
+        }
+        DashCmd::GiveWeapon { hash, name } => {
+            menu::set_status(tr("working...").into());
+            Some(crate::people::give_weapon_by_hash(g, hash, &name))
+        }
+        DashCmd::ApplyKit(idx) => {
+            menu::set_status(tr("working...").into());
+            Some(crate::people::apply_weapon_kit(g, idx))
+        }
+        DashCmd::CycleSpeedUnit => Some(menu::cycle_speed_unit_from_dash()),
+        DashCmd::ToggleAutoSupp => {
+            let v = !crate::people::AUTO_SUPPRESSOR.load(Ordering::Relaxed);
+            crate::people::AUTO_SUPPRESSOR.store(v, Ordering::Relaxed);
+            Some(format!("{}: {}", if is_pt() { "Silenciador automático" } else { "Auto suppressor" }, if v { tr("on") } else { tr("off") }))
+        }
+        DashCmd::ToggleEquipHand => {
+            let v = !crate::people::EQUIP_IN_HAND.load(Ordering::Relaxed);
+            crate::people::EQUIP_IN_HAND.store(v, Ordering::Relaxed);
+            Some(format!("{}: {}", if is_pt() { "Equipar na mão" } else { "Equip in hand" }, if v { tr("on") } else { tr("off") }))
+        }
+        DashCmd::RefreshBody => {
+            crate::body::refresh_training();
+            None
+        }
+        DashCmd::CloseMenu => {
+            menu::close_from_dash();
+            None
+        }
+        DashCmd::SwitchCompact => {
+            MODERN_UI.store(false, Ordering::Relaxed);
+            mark_dirty();
+            Some(if is_pt() { "Modo compacto ativado (setas/teclado)".into() } else { "Compact mode enabled (keyboard/gamepad)".into() })
+        }
+    };
+    if let Some(m) = msg {
+        menu::set_status(m);
+    }
+    mark_dirty();
+}
+
+fn is_pt() -> bool {
+    crate::lang::code().starts_with("pt")
+}
+
+// --- Software 2D Drawing Primitives (on straight RGB u32 buffer, premultiplied once at end) ---
+
+fn fill_rect(px: &mut [u32], bw: i32, bh: i32, x: i32, y: i32, w: i32, h: i32, rgb: u32) {
+    let x0 = x.max(0);
+    let y0 = y.max(0);
+    let x1 = (x + w).min(bw);
+    let y1 = (y + h).min(bh);
+    for py in y0..y1 {
+        let row = (py * bw) as usize;
+        for pxx in x0..x1 {
+            px[row + pxx as usize] = 0xff00_0000 | rgb;
+        }
+    }
+}
+
+fn fill_hgrad(px: &mut [u32], bw: i32, bh: i32, x: i32, y: i32, w: i32, h: i32, c0: u32, c1: u32) {
+    let x0 = x.max(0);
+    let y0 = y.max(0);
+    let x1 = (x + w).min(bw);
+    let y1 = (y + h).min(bh);
+    let denom = (w - 1).max(1) as f32;
+    for pxx in x0..x1 {
+        let t = ((pxx - x) as f32 / denom).clamp(0.0, 1.0);
+        let ch = |sh: u32| {
+            let a = ((c0 >> sh) & 0xff) as f32;
+            let b = ((c1 >> sh) & 0xff) as f32;
+            (a + (b - a) * t) as u32 & 0xff
+        };
+        let col = 0xff00_0000 | (ch(16) << 16) | (ch(8) << 8) | ch(0);
+        for py in y0..y1 {
+            px[(py * bw + pxx) as usize] = col;
+        }
+    }
+}
+
+fn fill_round_rect(px: &mut [u32], bw: i32, bh: i32, x: i32, y: i32, w: i32, h: i32, r: i32, rgb: u32, border: Option<u32>) {
+    fill_round_rect_clip(px, bw, bh, 0, bh, x, y, w, h, r, rgb, border);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_round_rect_clip(px: &mut [u32], bw: i32, bh: i32, clip_y0: i32, clip_y1: i32, x: i32, y: i32, w: i32, h: i32, r: i32, rgb: u32, border: Option<u32>) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let r = r.min(w / 2).min(h / 2).max(0);
+    let x0 = x.max(0);
+    let y0 = y.max(0).max(clip_y0);
+    let x1 = (x + w).min(bw);
+    let y1 = (y + h).min(bh).min(clip_y1);
+    let rf = r as f32;
+    for py in y0..y1 {
+        let ly = py - y;
+        let dy = if ly < r {
+            (r - ly) as f32 - 0.5
+        } else if ly >= h - r {
+            (ly - (h - r)) as f32 + 0.5
+        } else {
+            0.0
+        };
+        for pxx in x0..x1 {
+            let lx = pxx - x;
+            let dx = if lx < r {
+                (r - lx) as f32 - 0.5
+            } else if lx >= w - r {
+                (lx - (w - r)) as f32 + 0.5
+            } else {
+                0.0
+            };
+            let dist = if dx > 0.0 && dy > 0.0 { dx.hypot(dy) } else { 0.0 };
+            if dist > rf + 0.5 {
+                continue;
+            }
+            let on_edge = if dx > 0.0 && dy > 0.0 {
+                dist >= rf - 1.1
+            } else {
+                lx == 0 || lx == w - 1 || ly == 0 || ly == h - 1
+            };
+            let col = if on_edge { border.unwrap_or(rgb) } else { rgb };
+            let cov = if dist > rf - 0.5 { (rf + 0.5 - dist).clamp(0.0, 1.0) } else { 1.0 };
+            if cov >= 0.99 {
+                px[(py * bw + pxx) as usize] = 0xff00_0000 | col;
+            } else if cov > 0.01 {
+                icons::blend_px(px, bw, bh, pxx, py, col, cov);
+            }
+        }
+    }
+}
+
+fn fill_round_grad(px: &mut [u32], bw: i32, bh: i32, x: i32, y: i32, w: i32, h: i32, r: i32, c0: u32, c1: u32) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let r = r.min(w / 2).min(h / 2).max(0);
+    let x0 = x.max(0);
+    let y0 = y.max(0);
+    let x1 = (x + w).min(bw);
+    let y1 = (y + h).min(bh);
+    let rf = r as f32;
+    let denom = (w - 1).max(1) as f32;
+    for py in y0..y1 {
+        let ly = py - y;
+        let dy = if ly < r { (r - ly) as f32 - 0.5 } else if ly >= h - r { (ly - (h - r)) as f32 + 0.5 } else { 0.0 };
+        for pxx in x0..x1 {
+            let lx = pxx - x;
+            let dx = if lx < r { (r - lx) as f32 - 0.5 } else if lx >= w - r { (lx - (w - r)) as f32 + 0.5 } else { 0.0 };
+            let dist = if dx > 0.0 && dy > 0.0 { dx.hypot(dy) } else { 0.0 };
+            if dist > rf + 0.5 {
+                continue;
+            }
+            let t = (lx as f32 / denom).clamp(0.0, 1.0);
+            let ch = |sh: u32| {
+                let a = ((c0 >> sh) & 0xff) as f32;
+                let b = ((c1 >> sh) & 0xff) as f32;
+                (a + (b - a) * t) as u32 & 0xff
+            };
+            let col = (ch(16) << 16) | (ch(8) << 8) | ch(0);
+            let cov = if dist > rf - 0.5 { (rf + 0.5 - dist).clamp(0.0, 1.0) } else { 1.0 };
+            if cov >= 0.99 {
+                px[(py * bw + pxx) as usize] = 0xff00_0000 | col;
+            } else if cov > 0.01 {
+                icons::blend_px(px, bw, bh, pxx, py, col, cov);
+            }
+        }
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+struct TextDraw {
+    text: String,
+    rect: RECT,
+    rgb: u32,
+    size: u8, // 0=small(12), 1=body(14), 2=bold(14b), 3=title(18b), 4=tiny(11b)
+    align: u32,
+}
+
+// Sidebar layout order (matching menu::SECTIONS top 0..12)
+const SIDEBAR_TRAINER: [usize; 10] = [2, 1, 0, 3, 4, 5, 6, 7, 8, 9];
+const SIDEBAR_SYSTEM: [usize; 2] = [10, 11];
+
+fn collect_section_items(sec_idx: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    for &item in SECTIONS[sec_idx].2 {
+        if item >= SUB {
+            let sub_k = item - SUB;
+            if sub_k < SECTIONS.len() {
+                for &sub_item in SECTIONS[sub_k].2 {
+                    if sub_item < SUB {
+                        out.push(sub_item);
+                    }
+                }
+            }
+        } else {
+            out.push(item);
+        }
+    }
+    out
+}
+
+fn sub_sections_of(sec_idx: usize) -> Vec<usize> {
+    SECTIONS[sec_idx]
+        .2
+        .iter()
+        .copied()
+        .filter(|&i| i >= SUB && (i - SUB) < SECTIONS.len())
+        .map(|i| i - SUB)
+        .collect()
+}
+
+pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (client_h as f32 / 1080.0).clamp(0.75, 2.0);
+    let s = |v: i32| (v as f32 * k).round() as i32;
+    let (w, h) = (s(960), s(650));
+
+    // Snapshot state + vehicle list + status
+    let (
+        tab,
+        sub_tab,
+        scroll,
+        hx,
+        hy,
+        focus,
+        global_q,
+        veh_q,
+        wep_q,
+        veh_class,
+        veh_drop_open,
+        wep_cat,
+        wep_drop_open,
+        weapons_cache,
+        tooltip,
+        fps,
+    ) = {
+        let mut st = STATE.lock().unwrap();
+        st.last_w = w;
+        st.last_h = h;
+        st.fps_frames += 1;
+        let now = std::time::Instant::now();
+        match st.fps_t {
+            None => st.fps_t = Some(now),
+            Some(t) if t.elapsed().as_millis() >= 1000 => {
+                st.fps = st.fps_frames;
+                st.fps_frames = 0;
+                st.fps_t = Some(now);
+            }
+            _ => {}
+        }
+        (
+            st.tab,
+            st.sub_tab,
+            st.scroll,
+            st.hover_x,
+            st.hover_y,
+            st.focus,
+            st.global_q.clone(),
+            st.veh_q.clone(),
+            st.wep_q.clone(),
+            st.veh_class.clone(),
+            st.veh_drop_open,
+            st.wep_cat,
+            st.wep_drop_open,
+            st.weapons_cache.clone(),
+            st.tooltip.clone(),
+            st.fps,
+        )
+    };
+
+    let pt = is_pt();
+    let vehicles = menu::vehicle_entries_snapshot();
+    let status_text = menu::status_snapshot();
+
+    let mut px = vec![0u32; (w * h) as usize];
+    let mut texts: Vec<TextDraw> = Vec::with_capacity(256);
+    let mut hits: Vec<HitBox> = Vec::with_capacity(256);
+
+    let is_hov = |rx: i32, ry: i32, rw: i32, rh: i32| hx >= rx && hx < rx + rw && hy >= ry && hy < ry + rh;
+
+    // 1. Main frame + sidebar + top bar + bottom footer
+    let side_w = s(205);
+    let top_h = s(52);
+    let foot_h = s(36);
+    fill_round_rect(&mut px, w, h, 0, 0, w, h, s(12), BG_MAIN, Some(BORDER_SUBTLE));
+    fill_rect(&mut px, w, h, 1, 1, side_w - 1, h - 2, BG_SIDE);
+    fill_rect(&mut px, w, h, side_w, 1, w - side_w - 1, top_h - 1, BG_TOP);
+    fill_rect(&mut px, w, h, side_w, h - foot_h, w - side_w - 1, foot_h - 1, BG_TOP);
+    // Neon divider lines
+    fill_hgrad(&mut px, w, h, 1, 1, w - 2, s(3), MAGENTA, CYAN);
+    fill_rect(&mut px, w, h, side_w, s(4), 1, h - s(5), BORDER_SUBTLE);
+    fill_rect(&mut px, w, h, side_w + 1, top_h, w - side_w - 2, 1, BORDER_SUBTLE);
+    fill_hgrad(&mut px, w, h, side_w + 1, h - foot_h, w - side_w - 2, 1, MAGENTA, CYAN);
+
+    // 2. UnBK Trainer Banner on top-left of sidebar
+    let ban_w = side_w - s(16);
+    let ban_h = menu::draw_banner_at(&mut px, w, s(8), s(10), ban_w).unwrap_or(s(44));
+    hits.push(HitBox {
+        x: 0,
+        y: 0,
+        w: side_w,
+        h: ban_h + s(16),
+        action: HitAction::StartDrag,
+        tooltip: if pt { "Arraste para mover o painel".into() } else { "Drag to move panel".into() },
+        overlay_layer: false,
+    });
+
+    // 3. Sidebar Navigation
+    let mut sy = ban_h + s(22);
+    let draw_side_header = |texts: &mut Vec<TextDraw>, sy: &mut i32, label: &str| {
+        texts.push(TextDraw {
+            text: label.to_string(),
+            rect: RECT { left: s(14), top: *sy, right: side_w - s(10), bottom: *sy + s(18) },
+            rgb: CYAN,
+            size: 4,
+            align: DT_LEFT,
+        });
+        *sy += s(20);
+    };
+    draw_side_header(&mut texts, &mut sy, "TEKILA TRAINER");
+    for &sec_idx in &SIDEBAR_TRAINER {
+        let item_h = s(32);
+        let active = tab == sec_idx && global_q.is_empty();
+        let hov = is_hov(s(8), sy, side_w - s(16), item_h);
+        if active {
+            fill_round_rect(&mut px, w, h, s(8), sy, side_w - s(16), item_h, s(7), 0x001E_133D, Some(0x0049_256E));
+            fill_round_grad(&mut px, w, h, s(8), sy + s(4), s(4), item_h - s(8), s(2), MAGENTA, CORAL);
+        } else if hov {
+            fill_round_rect(&mut px, w, h, s(8), sy, side_w - s(16), item_h, s(7), BG_CARD, None);
+        }
+        let label = tr(SECTIONS[sec_idx].0);
+        texts.push(TextDraw {
+            text: label.to_string(),
+            rect: RECT { left: s(20), top: sy, right: side_w - s(14), bottom: sy + item_h },
+            rgb: if active { TEXT_HI } else if hov { 0x00E4_DCFF } else { TEXT_MID },
+            size: if active { 2 } else { 1 },
+            align: DT_LEFT,
+        });
+        hits.push(HitBox {
+            x: s(8),
+            y: sy,
+            w: side_w - s(16),
+            h: item_h,
+            action: HitAction::Tab(sec_idx),
+            tooltip: tr(SECTIONS[sec_idx].1).to_string(),
+            overlay_layer: false,
+        });
+        sy += item_h + s(3);
+    }
+    sy += s(8);
+    draw_side_header(&mut texts, &mut sy, if pt { "SISTEMA" } else { "SYSTEM" });
+    for &sec_idx in &SIDEBAR_SYSTEM {
+        let item_h = s(32);
+        let active = tab == sec_idx && global_q.is_empty();
+        let hov = is_hov(s(8), sy, side_w - s(16), item_h);
+        if active {
+            fill_round_rect(&mut px, w, h, s(8), sy, side_w - s(16), item_h, s(7), 0x001E_133D, Some(0x0049_256E));
+            fill_round_grad(&mut px, w, h, s(8), sy + s(4), s(4), item_h - s(8), s(2), CYAN, MAGENTA);
+        } else if hov {
+            fill_round_rect(&mut px, w, h, s(8), sy, side_w - s(16), item_h, s(7), BG_CARD, None);
+        }
+        texts.push(TextDraw {
+            text: tr(SECTIONS[sec_idx].0).to_string(),
+            rect: RECT { left: s(20), top: sy, right: side_w - s(14), bottom: sy + item_h },
+            rgb: if active { TEXT_HI } else if hov { 0x00E4_DCFF } else { TEXT_MID },
+            size: if active { 2 } else { 1 },
+            align: DT_LEFT,
+        });
+        hits.push(HitBox {
+            x: s(8),
+            y: sy,
+            w: side_w - s(16),
+            h: item_h,
+            action: HitAction::Tab(sec_idx),
+            tooltip: tr(SECTIONS[sec_idx].1).to_string(),
+            overlay_layer: false,
+        });
+        sy += item_h + s(3);
+    }
+    // Sidebar footer hint
+    texts.push(TextDraw {
+        text: format!("F8 {}  ·  Tekila v1.2.0", if pt { "Fechar" } else { "Close" }),
+        rect: RECT { left: s(12), top: h - s(28), right: side_w - s(10), bottom: h - s(8) },
+        rgb: TEXT_DIM,
+        size: 0,
+        align: DT_LEFT,
+    });
+
+    // 4. Top Header Bar (Drag zone + Global Search + Compact Toggle + Dock + Close)
+    hits.push(HitBox {
+        x: side_w,
+        y: 0,
+        w: w - side_w,
+        h: top_h,
+        action: HitAction::StartDrag,
+        tooltip: if pt { "Arraste para mover o painel".into() } else { "Drag to move panel".into() },
+        overlay_layer: false,
+    });
+    let gs_x = side_w + s(16);
+    let gs_y = s(11);
+    let gs_w = s(310);
+    let gs_h = s(30);
+    let gs_active = focus == FocusInput::Global;
+    fill_round_rect(&mut px, w, h, gs_x, gs_y, gs_w, gs_h, s(7), BG_INPUT, Some(if gs_active { CYAN } else { BORDER_SUBTLE }));
+    let gs_disp = if global_q.is_empty() {
+        if gs_active { "|".to_string() } else if pt { "Buscar função, carro ou arma...".into() } else { "Search feature, vehicle, weapon...".into() }
+    } else if gs_active {
+        format!("{global_q}|")
+    } else {
+        global_q.clone()
+    };
+    texts.push(TextDraw {
+        text: gs_disp,
+        rect: RECT { left: gs_x + s(10), top: gs_y, right: gs_x + gs_w - s(26), bottom: gs_y + gs_h },
+        rgb: if global_q.is_empty() { TEXT_DIM } else { TEXT_HI },
+        size: 1,
+        align: DT_LEFT,
+    });
+    hits.push(HitBox {
+        x: gs_x,
+        y: gs_y,
+        w: gs_w,
+        h: gs_h,
+        action: HitAction::Focus(FocusInput::Global),
+        tooltip: if pt { "Busca rápida global".into() } else { "Quick global search".into() },
+        overlay_layer: false,
+    });
+    if !global_q.is_empty() {
+        let cx = gs_x + gs_w - s(24);
+        texts.push(TextDraw {
+            text: "✕".into(),
+            rect: RECT { left: cx, top: gs_y, right: cx + s(20), bottom: gs_y + gs_h },
+            rgb: TEXT_MID,
+            size: 0,
+            align: DT_CENTER,
+        });
+        hits.push(HitBox { x: cx, y: gs_y, w: s(24), h: gs_h, action: HitAction::ClearSearch(FocusInput::Global), tooltip: String::new(), overlay_layer: false });
+    }
+
+    // Header right buttons: [Compacto] [Ancorar] [FPS] [X]
+    let close_w = s(32);
+    let close_x = w - s(12) - close_w;
+    let close_hov = is_hov(close_x, gs_y, close_w, gs_h);
+    fill_round_rect(&mut px, w, h, close_x, gs_y, close_w, gs_h, s(7), if close_hov { 0x0066_1836 } else { BG_PILL }, Some(if close_hov { MAGENTA } else { BORDER_SUBTLE }));
+    texts.push(TextDraw { text: "✕".into(), rect: RECT { left: close_x, top: gs_y, right: close_x + close_w, bottom: gs_y + gs_h }, rgb: TEXT_HI, size: 2, align: DT_CENTER });
+    hits.push(HitBox { x: close_x, y: gs_y, w: close_w, h: gs_h, action: HitAction::Close, tooltip: if pt { "Fechar menu (F8)".into() } else { "Close menu (F8)".into() }, overlay_layer: false });
+
+    let dock_label = match (DOCK.load(Ordering::Relaxed) % 3, pt) {
+        (0, true) => "Pos: Esq",
+        (1, true) => "Pos: Centro",
+        (_, true) => "Pos: Dir",
+        (0, false) => "Dock: Left",
+        (1, false) => "Dock: Center",
+        (_, false) => "Dock: Right",
+    };
+    let dock_w = s(96);
+    let dock_x = close_x - s(8) - dock_w;
+    let dock_hov = is_hov(dock_x, gs_y, dock_w, gs_h);
+    fill_round_rect(&mut px, w, h, dock_x, gs_y, dock_w, gs_h, s(7), if dock_hov { BG_CARD_HOV } else { BG_PILL }, Some(if dock_hov { CYAN } else { BORDER_SUBTLE }));
+    texts.push(TextDraw { text: dock_label.into(), rect: RECT { left: dock_x, top: gs_y, right: dock_x + dock_w, bottom: gs_y + gs_h }, rgb: TEXT_HI, size: 0, align: DT_CENTER });
+    hits.push(HitBox { x: dock_x, y: gs_y, w: dock_w, h: gs_h, action: HitAction::CycleDock, tooltip: if pt { "Alternar posição do painel (Esquerda / Centro / Direita)".into() } else { "Switch panel dock position".into() }, overlay_layer: false });
+
+    let comp_w = s(106);
+    let comp_x = dock_x - s(8) - comp_w;
+    let comp_hov = is_hov(comp_x, gs_y, comp_w, gs_h);
+    fill_round_grad(&mut px, w, h, comp_x, gs_y, comp_w, gs_h, s(7), if comp_hov { CORAL } else { MAGENTA }, if comp_hov { MAGENTA } else { CORAL });
+    texts.push(TextDraw {
+        text: if pt { "Modo Compacto" } else { "Compact Mode" }.into(),
+        rect: RECT { left: comp_x, top: gs_y, right: comp_x + comp_w, bottom: gs_y + gs_h },
+        rgb: 0x00FF_FFFF,
+        size: 4,
+        align: DT_CENTER,
+    });
+    hits.push(HitBox {
+        x: comp_x,
+        y: gs_y,
+        w: comp_w,
+        h: gs_h,
+        action: HitAction::SwitchCompact,
+        tooltip: if pt { "Voltar para o menu compacto clássico (teclado/controle)".into() } else { "Switch to classic compact menu (keyboard/gamepad)".into() },
+        overlay_layer: false,
+    });
+
+    if fps > 0 {
+        let fps_w = s(64);
+        let fps_x = comp_x - s(8) - fps_w;
+        texts.push(TextDraw {
+            text: format!("{fps} UI"),
+            rect: RECT { left: fps_x, top: gs_y, right: fps_x + fps_w, bottom: gs_y + gs_h },
+            rgb: CYAN,
+            size: 4,
+            align: DT_RIGHT,
+        });
+    }
+
+    // 5. Main Content Viewport
+    let cx = side_w + s(18);
+    let cy = top_h + s(12);
+    let cw = w - side_w - s(36);
+    let ch = h - top_h - foot_h - s(20);
+    let clip_top = top_h + s(6);
+    let clip_bot = h - foot_h - s(6);
+
+    let mut scroll_clip: Option<(usize, usize, i32, i32)> = None;
+    let content_h = if !global_q.is_empty() {
+        // GLOBAL SEARCH VIEW (features + vehicles + weapons!)
+        paint_global_search(
+            &mut px,
+            w,
+            h,
+            &mut texts,
+            &mut hits,
+            &mut scroll_clip,
+            cx,
+            cy,
+            cw,
+            clip_top,
+            clip_bot,
+            scroll,
+            &global_q,
+            &vehicles,
+            &weapons_cache,
+            hx,
+            hy,
+            s,
+            pt,
+        )
+    } else if tab == 2 {
+        // VEHICLES HERO VIEW
+        paint_vehicles_tab(
+            &mut px,
+            w,
+            h,
+            &mut texts,
+            &mut hits,
+            &mut scroll_clip,
+            cx,
+            cy,
+            cw,
+            clip_top,
+            clip_bot,
+            sub_tab,
+            scroll,
+            focus,
+            &veh_q,
+            veh_class.as_deref(),
+            veh_drop_open,
+            &vehicles,
+            hx,
+            hy,
+            s,
+            pt,
+        )
+    } else if tab == 1 {
+        // WEAPONS HERO VIEW
+        paint_weapons_tab(
+            &mut px,
+            w,
+            h,
+            &mut texts,
+            &mut hits,
+            &mut scroll_clip,
+            cx,
+            cy,
+            cw,
+            clip_top,
+            clip_bot,
+            sub_tab,
+            scroll,
+            focus,
+            &wep_q,
+            wep_cat,
+            wep_drop_open,
+            &weapons_cache,
+            hx,
+            hy,
+            s,
+            pt,
+        )
+    } else {
+        // ALL OTHER SECTIONS (Player, Body & Clothes, People, World, Police, Teleport, Money, Story, Camera & HUD, Menu)
+        paint_generic_section(
+            &mut px,
+            w,
+            h,
+            &mut texts,
+            &mut hits,
+            &mut scroll_clip,
+            tab,
+            sub_tab,
+            cx,
+            cy,
+            cw,
+            clip_top,
+            clip_bot,
+            scroll,
+            hx,
+            hy,
+            s,
+            pt,
+        )
+    };
+
+    // Repaint clean bottom footer band & neon divider AFTER scrollable content so nothing can ever bleed into it!
+    fill_rect(&mut px, w, h, side_w + 1, h - foot_h, w - side_w - 2, foot_h - 1, BG_TOP);
+    fill_hgrad(&mut px, w, h, side_w + 1, h - foot_h, w - side_w - 2, 1, MAGENTA, CYAN);
+
+    let max_scroll = (content_h - ch).max(0);
+    {
+        let mut st = STATE.lock().unwrap();
+        st.max_scroll = max_scroll;
+        if st.scroll > max_scroll {
+            st.scroll = max_scroll;
+        }
+        st.hits = hits;
+        st.dirty = false;
+    }
+
+    // Scrollbar indicator if scrollable
+    if max_scroll > 0 {
+        let sb_x = w - s(8);
+        let sb_h = ch;
+        let thumb_h = ((ch as f32 / (ch + max_scroll) as f32) * sb_h as f32).max(s(28) as f32) as i32;
+        let thumb_y = cy + ((scroll as f32 / max_scroll as f32) * (sb_h - thumb_h) as f32) as i32;
+        fill_round_rect(&mut px, w, h, sb_x, cy, s(4), sb_h, s(2), 0x0016_102E, None);
+        fill_round_grad(&mut px, w, h, sb_x, thumb_y, s(4), thumb_h, s(2), MAGENTA, CYAN);
+    }
+
+    // 6. Bottom Status / Toast Bar
+    let foot_y = h - foot_h;
+    let footer_msg = if !status_text.is_empty() {
+        status_text
+    } else if !tooltip.is_empty() {
+        tooltip
+    } else if pt {
+        "Tekila Trainer — Baseado em worldsmith (GPL-3.0) · Use o scroll do mouse para navegar".into()
+    } else {
+        "Tekila Trainer — Based on worldsmith (GPL-3.0) · Scroll mouse wheel to browse".into()
+    };
+    texts.push(TextDraw {
+        text: footer_msg,
+        rect: RECT { left: side_w + s(18), top: foot_y, right: w - s(18), bottom: h },
+        rgb: CYAN,
+        size: 0,
+        align: DT_LEFT,
+    });
+
+    // 7. Paint all text via GDI into DIBSection, then premultiply alpha for UpdateLayeredWindow!
+    unsafe {
+        let screen = GetDC(std::ptr::null_mut());
+        let dc = CreateCompatibleDC(screen);
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        let mut bits = std::ptr::null_mut();
+        let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        if bmp.is_null() || bits.is_null() {
+            DeleteDC(dc);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return None;
+        }
+        let old = SelectObject(dc, bmp);
+        std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u32, px.len());
+        SetBkMode(dc, TRANSPARENT as i32);
+        let mk_font = |sz: i32, wt: i32| {
+            CreateFontW(
+                -s(sz),
+                0,
+                0,
+                0,
+                wt,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                0,
+                wide(crate::lang::font("Segoe UI")).as_ptr(),
+            )
+        };
+        let fonts = [mk_font(13, 500), mk_font(15, 500), mk_font(15, 700), mk_font(20, 700), mk_font(12, 700)];
+        for (ti, td) in texts.iter().enumerate() {
+            let clipped = scroll_clip.filter(|&(t0, t1, _, _)| ti >= t0 && ti < t1);
+            let saved = if let Some((_, _, cy0, cy1)) = clipped {
+                let sv = SaveDC(dc);
+                IntersectClipRect(dc, side_w + 1, cy0, w - 1, cy1);
+                Some(sv)
+            } else {
+                None
+            };
+            SelectObject(dc, fonts[td.size as usize]);
+            SetTextColor(dc, rgb_to_bgr(td.rgb));
+            let wtxt = wide(&td.text);
+            let mut r = td.rect;
+            DrawTextW(dc, wtxt.as_ptr(), (wtxt.len() - 1) as i32, &mut r, td.align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            if let Some(sv) = saved {
+                RestoreDC(dc, sv);
+            }
+        }
+        GdiFlush();
+        for f in fonts {
+            DeleteObject(f);
+        }
+        let dib = std::slice::from_raw_parts(bits as *const u32, (w * h) as usize);
+        let mut out = vec![0u32; (w * h) as usize];
+        // Premultiply alpha (242 opacity for body, 0 for transparent outside rounded corners)
+        for i in 0..out.len() {
+            let orig_a = px[i] >> 24;
+            if orig_a == 0 {
+                out[i] = 0;
+                continue;
+            }
+            let a = (orig_a * 244 / 255).min(255);
+            let p = dib[i];
+            let pm = |sh: u32| (((p >> sh) & 0xff) * a / 255) << sh;
+            out[i] = (a << 24) | pm(16) | pm(8) | pm(0);
+        }
+        SelectObject(dc, old);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        Some((w, h, out))
+    }
+}
+
+// --- Helper: Draw OFF | ON Neon Pill Toggle ---
+
+fn draw_pill_toggle(
+    px: &mut [u32],
+    bw: i32,
+    bh: i32,
+    texts: &mut Vec<TextDraw>,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    on: bool,
+    s: impl Fn(i32) -> i32,
+) {
+    fill_round_rect(px, bw, bh, x, y, w, h, s(6), BG_INPUT, Some(if on { MAGENTA } else { BORDER_SUBTLE }));
+    let half = w / 2;
+    if on {
+        fill_round_grad(px, bw, bh, x + half, y + 1, w - half - 1, h - 2, s(5), MAGENTA, CORAL);
+    } else {
+        fill_round_rect(px, bw, bh, x + 1, y + 1, half - 1, h - 2, s(5), 0x0024_1C42, None);
+    }
+    texts.push(TextDraw {
+        text: "OFF".into(),
+        rect: RECT { left: x, top: y, right: x + half, bottom: y + h },
+        rgb: if on { TEXT_DIM } else { TEXT_HI },
+        size: 4,
+        align: DT_CENTER,
+    });
+    texts.push(TextDraw {
+        text: "ON".into(),
+        rect: RECT { left: x + half, top: y, right: x + w, bottom: y + h },
+        rgb: if on { 0x00FF_FFFF } else { TEXT_DIM },
+        size: 4,
+        align: DT_CENTER,
+    });
+}
+
+// --- Helper: Draw Action / Toggle / Slider Row Card ---
+
+#[allow(clippy::too_many_arguments)]
+fn draw_feature_row(
+    px: &mut [u32],
+    bw: i32,
+    bh: i32,
+    texts: &mut Vec<TextDraw>,
+    hits: &mut Vec<HitBox>,
+    id: usize,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    hx: i32,
+    hy: i32,
+    s: &impl Fn(i32) -> i32,
+    highlight_cta: bool,
+) {
+    let (label, desc, slider) = menu::action_info_for_dash(id);
+    let (title, tail) = menu::row_view_pub(label);
+    let hov = hx >= x && hx < x + w && hy >= y && hy < y + h;
+
+    if highlight_cta {
+        fill_round_grad(px, bw, bh, x, y, w, h, s(8), if hov { CORAL } else { MAGENTA }, if hov { MAGENTA } else { CORAL });
+        texts.push(TextDraw {
+            text: title,
+            rect: RECT { left: x + s(14), top: y, right: x + w - s(14), bottom: y + h },
+            rgb: 0x00FF_FFFF,
+            size: 2,
+            align: DT_CENTER,
+        });
+        hits.push(HitBox { x, y, w, h, action: HitAction::Cmd(DashCmd::RunAction(id)), tooltip: desc, overlay_layer: false });
+        return;
+    }
+
+    fill_round_rect(px, bw, bh, x, y, w, h, s(8), if hov { BG_CARD_HOV } else { BG_CARD }, Some(if hov { CYAN } else { BORDER_SUBTLE }));
+    if let Some((val, steps)) = slider {
+        let right_w = s(190);
+        texts.push(TextDraw {
+            text: title,
+            rect: RECT { left: x + s(14), top: y, right: x + w - right_w - s(8), bottom: y + h },
+            rgb: TEXT_HI,
+            size: 1,
+            align: DT_LEFT,
+        });
+        // [- button] [value / bar] [+ button]
+        let btn_w = s(28);
+        let btn_h = s(26);
+        let by = y + (h - btn_h) / 2;
+        let bx_minus = x + w - right_w;
+        let bx_plus = x + w - s(10) - btn_w;
+        let hm = hx >= bx_minus && hx < bx_minus + btn_w && hy >= by && hy < by + btn_h;
+        let hp = hx >= bx_plus && hx < bx_plus + btn_w && hy >= by && hy < by + btn_h;
+        fill_round_rect(px, bw, bh, bx_minus, by, btn_w, btn_h, s(5), if hm { MAGENTA } else { BG_PILL }, Some(BORDER_SUBTLE));
+        fill_round_rect(px, bw, bh, bx_plus, by, btn_w, btn_h, s(5), if hp { CYAN } else { BG_PILL }, Some(BORDER_SUBTLE));
+        texts.push(TextDraw { text: "−".into(), rect: RECT { left: bx_minus, top: by, right: bx_minus + btn_w, bottom: by + btn_h }, rgb: TEXT_HI, size: 2, align: DT_CENTER });
+        texts.push(TextDraw { text: "+".into(), rect: RECT { left: bx_plus, top: by, right: bx_plus + btn_w, bottom: by + btn_h }, rgb: TEXT_HI, size: 2, align: DT_CENTER });
+        hits.push(HitBox { x: bx_minus, y: by, w: btn_w, h: btn_h, action: HitAction::Cmd(DashCmd::Slide(id, false)), tooltip: desc.clone(), overlay_layer: false });
+        hits.push(HitBox { x: bx_plus, y: by, w: btn_w, h: btn_h, action: HitAction::Cmd(DashCmd::Slide(id, true)), tooltip: desc, overlay_layer: false });
+
+        let mid_x = bx_minus + btn_w + s(6);
+        let mid_w = (bx_plus - s(6) - mid_x).max(s(40));
+        let val_text = match tail {
+            DashTail::Value(v) => v,
+            _ => val.map_or_else(|| "—".into(), |v| format!("{}/{steps}", v + 1)),
+        };
+        texts.push(TextDraw {
+            text: val_text,
+            rect: RECT { left: mid_x, top: y + s(2), right: mid_x + mid_w, bottom: y + h - s(10) },
+            rgb: CYAN,
+            size: 0,
+            align: DT_CENTER,
+        });
+        // Progress bar under value
+        let bar_y = y + h - s(9);
+        let bar_h = s(4);
+        fill_round_rect(px, bw, bh, mid_x, bar_y, mid_w, bar_h, s(2), BG_INPUT, None);
+        if let Some(v) = val && steps > 1 {
+            let frac = (v as f32 / (steps - 1) as f32).clamp(0.0, 1.0);
+            let fw = ((mid_w as f32) * frac).round() as i32;
+            if fw > 2 {
+                fill_round_grad(px, bw, bh, mid_x, bar_y, fw, bar_h, s(2), CYAN, MAGENTA);
+            }
+        }
+    } else if let DashTail::Toggle(on) = tail {
+        let pw = s(84);
+        let ph = s(26);
+        texts.push(TextDraw {
+            text: title,
+            rect: RECT { left: x + s(14), top: y, right: x + w - pw - s(18), bottom: y + h },
+            rgb: TEXT_HI,
+            size: 1,
+            align: DT_LEFT,
+        });
+        draw_pill_toggle(px, bw, bh, texts, x + w - pw - s(12), y + (h - ph) / 2, pw, ph, on, s);
+        hits.push(HitBox { x, y, w, h, action: HitAction::Cmd(DashCmd::RunAction(id)), tooltip: desc, overlay_layer: false });
+    } else {
+        let right_val = match tail {
+            DashTail::Value(v) => v,
+            _ => if is_pt() { "Executar" } else { "Run" }.into(),
+        };
+        let bw_btn = s(110);
+        let bh_btn = s(26);
+        let bx = x + w - bw_btn - s(12);
+        let by = y + (h - bh_btn) / 2;
+        texts.push(TextDraw {
+            text: title,
+            rect: RECT { left: x + s(14), top: y, right: bx - s(10), bottom: y + h },
+            rgb: TEXT_HI,
+            size: 1,
+            align: DT_LEFT,
+        });
+        fill_round_rect(px, bw, bh, bx, by, bw_btn, bh_btn, s(6), if hov { 0x002B_1D59 } else { BG_PILL }, Some(if hov { MAGENTA } else { BORDER_SUBTLE }));
+        texts.push(TextDraw {
+            text: right_val,
+            rect: RECT { left: bx + s(6), top: by, right: bx + bw_btn - s(6), bottom: by + bh_btn },
+            rgb: if hov { TEXT_HI } else { CYAN },
+            size: 0,
+            align: DT_CENTER,
+        });
+        hits.push(HitBox { x, y, w, h, action: HitAction::Cmd(DashCmd::RunAction(id)), tooltip: desc, overlay_layer: false });
+    }
+}
+
+// --- VEHICLES TAB (Quick Actions + Speedometer + 2-Column Icon Spawner Grid) ---
+
+#[allow(clippy::too_many_arguments)]
+fn paint_vehicles_tab(
+    px: &mut [u32],
+    bw: i32,
+    bh: i32,
+    texts: &mut Vec<TextDraw>,
+    hits: &mut Vec<HitBox>,
+    scroll_clip: &mut Option<(usize, usize, i32, i32)>,
+    cx: i32,
+    cy: i32,
+    cw: i32,
+    clip_top: i32,
+    clip_bot: i32,
+    sub_tab: usize,
+    scroll: i32,
+    focus: FocusInput,
+    veh_q: &str,
+    veh_class: Option<&str>,
+    veh_drop_open: bool,
+    vehicles: &[(String, String, u64, f32)],
+    hx: i32,
+    hy: i32,
+    s: impl Fn(i32) -> i32,
+    pt: bool,
+) -> i32 {
+    let mut y = cy;
+
+    // Row 1: Quick Vehicle Actions + Speedometer Pill
+    let act_h = s(32);
+    let quick: [(&str, usize); 5] = if pt {
+        [("Reparar", 30), ("Desvirar", 36), ("Entrar últ.", 10), ("Tunar máx", 33), ("Remover últ.", 4)]
+    } else {
+        [("Repair", 30), ("Flip", 36), ("Enter Last", 10), ("Max Out", 33), ("Delete", 4)]
+    };
+    let mut qx = cx;
+    for (lbl, act_id) in quick {
+        let qw = s(92);
+        let hov = hx >= qx && hx < qx + qw && hy >= y && hy < y + act_h;
+        fill_round_rect(px, bw, bh, qx, y, qw, act_h, s(7), if hov { BG_CARD_HOV } else { BG_CARD }, Some(if hov { MAGENTA } else { BORDER_SUBTLE }));
+        texts.push(TextDraw { text: lbl.into(), rect: RECT { left: qx + s(4), top: y, right: qx + qw - s(4), bottom: y + act_h }, rgb: TEXT_HI, size: 0, align: DT_CENTER });
+        hits.push(HitBox { x: qx, y, w: qw, h: act_h, action: HitAction::Cmd(DashCmd::RunAction(act_id)), tooltip: lbl.into(), overlay_layer: false });
+        qx += qw + s(6);
+    }
+
+    // Speedometer Quick Toggle + Unit on right side of row 1
+    let speedo_on = crate::toggles::is_on(31);
+    let unit_str = menu::speed_unit_label();
+    let unit_w = s(56);
+    let unit_x = cx + cw - unit_w;
+    let uhov = hx >= unit_x && hx < unit_x + unit_w && hy >= y && hy < y + act_h;
+    fill_round_rect(px, bw, bh, unit_x, y, unit_w, act_h, s(7), if uhov { BG_CARD_HOV } else { BG_PILL }, Some(if uhov { CYAN } else { BORDER_SUBTLE }));
+    texts.push(TextDraw { text: unit_str, rect: RECT { left: unit_x, top: y, right: unit_x + unit_w, bottom: y + act_h }, rgb: CYAN, size: 4, align: DT_CENTER });
+    hits.push(HitBox { x: unit_x, y, w: unit_w, h: act_h, action: HitAction::Cmd(DashCmd::CycleSpeedUnit), tooltip: if pt { "Trocar unidade do velocímetro (km/h / mph / m/s)".into() } else { "Cycle speedometer unit".into() }, overlay_layer: false });
+
+    let sp_w = s(156);
+    let sp_x = unit_x - s(6) - sp_w;
+    fill_round_rect(px, bw, bh, sp_x, y, sp_w, act_h, s(7), BG_CARD, Some(if speedo_on { CYAN } else { BORDER_SUBTLE }));
+    texts.push(TextDraw {
+        text: if pt { "Velocímetro" } else { "Speedo" }.into(),
+        rect: RECT { left: sp_x + s(8), top: y, right: sp_x + sp_w - s(66), bottom: y + act_h },
+        rgb: TEXT_HI,
+        size: 0,
+        align: DT_LEFT,
+    });
+    draw_pill_toggle(px, bw, bh, texts, sp_x + sp_w - s(64), y + s(4), s(58), act_h - s(8), speedo_on, &s);
+    hits.push(HitBox { x: sp_x, y, w: sp_w, h: act_h, action: HitAction::Cmd(DashCmd::RunAction(TOGGLE + 31)), tooltip: if pt { "Ativar/desativar velocímetro neon nos veículos".into() } else { "Toggle neon vehicle speedometer".into() }, overlay_layer: false });
+
+    y += act_h + s(10);
+
+    // Row 2: Sub-tabs [Spawner] [Tuning & Controles] [Aparência & Garagem]
+    let sub_labels = if pt {
+        [format!("Spawner ({})", vehicles.len()), "Tuning & Controles".into(), "Aparência & Garagem".into()]
+    } else {
+        [format!("Spawner ({})", vehicles.len()), "Tuning & Controls".into(), "Looks & Garage".into()]
+    };
+    let mut sx = cx;
+    let sh = s(28);
+    for (idx, lbl) in sub_labels.iter().enumerate() {
+        let sw = s(154);
+        let active = sub_tab == idx;
+        let hov = hx >= sx && hx < sx + sw && hy >= y && hy < y + sh;
+        if active {
+            fill_round_grad(px, bw, bh, sx, y, sw, sh, s(6), MAGENTA, CORAL);
+        } else {
+            fill_round_rect(px, bw, bh, sx, y, sw, sh, s(6), if hov { BG_CARD_HOV } else { BG_PILL }, Some(BORDER_SUBTLE));
+        }
+        texts.push(TextDraw { text: lbl.clone(), rect: RECT { left: sx + s(6), top: y, right: sx + sw - s(6), bottom: y + sh }, rgb: if active { 0x00FF_FFFF } else { TEXT_MID }, size: 4, align: DT_CENTER });
+        hits.push(HitBox { x: sx, y, w: sw, h: sh, action: HitAction::SubTab(idx), tooltip: String::new(), overlay_layer: false });
+        sx += sw + s(8);
+    }
+    y += sh + s(10);
+
+    if sub_tab == 0 {
+        // Search box + Class Filter dropdown
+        let bar_h = s(32);
+        let drop_w = s(190);
+        let search_w = cw - drop_w - s(10);
+        let s_active = focus == FocusInput::Vehicle;
+        fill_round_rect(px, bw, bh, cx, y, search_w, bar_h, s(7), BG_INPUT, Some(if s_active { CYAN } else { BORDER_SUBTLE }));
+        let q_disp = if veh_q.is_empty() {
+            if s_active { "|".into() } else if pt { "Buscar veículo por nome ou classe...".into() } else { "Search vehicle by name or class...".into() }
+        } else if s_active {
+            format!("{veh_q}|")
+        } else {
+            veh_q.to_string()
+        };
+        texts.push(TextDraw { text: q_disp, rect: RECT { left: cx + s(10), top: y, right: cx + search_w - s(24), bottom: y + bar_h }, rgb: if veh_q.is_empty() { TEXT_DIM } else { TEXT_HI }, size: 1, align: DT_LEFT });
+        hits.push(HitBox { x: cx, y, w: search_w, h: bar_h, action: HitAction::Focus(FocusInput::Vehicle), tooltip: String::new(), overlay_layer: false });
+        if !veh_q.is_empty() {
+            let clx = cx + search_w - s(24);
+            texts.push(TextDraw { text: "✕".into(), rect: RECT { left: clx, top: y, right: clx + s(20), bottom: y + bar_h }, rgb: TEXT_MID, size: 0, align: DT_CENTER });
+            hits.push(HitBox { x: clx, y, w: s(24), h: bar_h, action: HitAction::ClearSearch(FocusInput::Vehicle), tooltip: String::new(), overlay_layer: false });
+        }
+
+        let dx = cx + search_w + s(10);
+        let dhov = hx >= dx && hx < dx + drop_w && hy >= y && hy < y + bar_h;
+        fill_round_rect(px, bw, bh, dx, y, drop_w, bar_h, s(7), if dhov || veh_drop_open { BG_CARD_HOV } else { BG_CARD }, Some(if veh_drop_open { CYAN } else { BORDER_SUBTLE }));
+        let cls_lbl = veh_class.map(menu::group_label_pub).unwrap_or_else(|| if pt { "Todas as classes".into() } else { "All classes".into() });
+        texts.push(TextDraw { text: format!("{cls_lbl}  ▾"), rect: RECT { left: dx + s(10), top: y, right: dx + drop_w - s(8), bottom: y + bar_h }, rgb: TEXT_HI, size: 0, align: DT_LEFT });
+        hits.push(HitBox { x: dx, y, w: drop_w, h: bar_h, action: HitAction::ToggleVehClassDrop, tooltip: if pt { "Filtrar por classe de veículo".into() } else { "Filter by vehicle class".into() }, overlay_layer: false });
+
+        let drop_y = y + bar_h + s(4);
+        y += bar_h + s(10);
+
+        // Filter vehicles
+        let ql = veh_q.to_ascii_lowercase();
+        let filtered: Vec<&(String, String, u64, f32)> = vehicles
+            .iter()
+            .filter(|(cls, name, _, _)| {
+                if let Some(want) = veh_class && cls != want {
+                    return false;
+                }
+                if ql.is_empty() {
+                    return true;
+                }
+                name.to_ascii_lowercase().contains(&ql) || cls.to_ascii_lowercase().contains(&ql) || menu::group_label_pub(cls).to_ascii_lowercase().contains(&ql)
+            })
+            .collect();
+
+        // Info line
+        texts.push(TextDraw {
+            text: if pt {
+                format!("{} exibidos · clique em um card para spawnar", filtered.len())
+            } else {
+                format!("{} shown · click any card to spawn", filtered.len())
+            },
+            rect: RECT { left: cx, top: y, right: cx + cw, bottom: y + s(18) },
+            rgb: TEXT_DIM,
+            size: 0,
+            align: DT_LEFT,
+        });
+        y += s(22);
+
+        // 2-column scrollable grid of icon cards!
+        let grid_top = y;
+        let gap = s(10);
+        let col_w = (cw - gap) / 2;
+        let card_h = s(56);
+        let row_step = card_h + s(8);
+        let total_rows = (filtered.len() + 1) / 2;
+        let t_start = texts.len();
+
+        for (idx, (cls, name, hash, size)) in filtered.iter().enumerate() {
+            let row = idx / 2;
+            let col = idx % 2;
+            let card_y = grid_top + row as i32 * row_step - scroll;
+            if card_y + card_h <= grid_top || card_y >= clip_bot {
+                continue;
+            }
+            let card_x = cx + col as i32 * (col_w + gap);
+            let vis_y0 = card_y.max(grid_top);
+            let vis_y1 = (card_y + card_h).min(clip_bot);
+            let hov = !veh_drop_open && hx >= card_x && hx < card_x + col_w && hy >= vis_y0 && hy < vis_y1;
+            fill_round_rect_clip(px, bw, bh, grid_top, clip_bot, card_x, card_y, col_w, card_h, s(8), if hov { BG_CARD_HOV } else { BG_CARD }, Some(if hov { BORDER_GLOW } else { BORDER_SUBTLE }));
+
+            // Icon box
+            let ix = card_x + s(7);
+            let iy = card_y + s(6);
+            let iw = s(76);
+            let ih = card_h - s(12);
+            fill_round_rect_clip(px, bw, bh, grid_top, clip_bot, ix, iy, iw, ih, s(6), 0x000D_0920, Some(if hov { CYAN } else { 0x0024_1B47 }));
+            let vicon: VehicleIcon = icons::vehicle_icon_for_class(cls, name);
+            icons::draw_vehicle_icon(px, bw, bh, grid_top, clip_bot, vicon, name, ix, iy, iw, ih, hov);
+
+            let pretty = icons::pretty_vehicle_name(name);
+            texts.push(TextDraw {
+                text: pretty.clone(),
+                rect: RECT { left: ix + iw + s(10), top: card_y + s(8), right: card_x + col_w - s(10), bottom: card_y + s(30) },
+                rgb: if hov { 0x00FF_FFFF } else { TEXT_HI },
+                size: 2,
+                align: DT_LEFT,
+            });
+            texts.push(TextDraw {
+                text: menu::group_label_pub(cls),
+                rect: RECT { left: ix + iw + s(10), top: card_y + s(29), right: card_x + col_w - s(10), bottom: card_y + card_h - s(6) },
+                rgb: if hov { CYAN } else { TEXT_MID },
+                size: 0,
+                align: DT_LEFT,
+            });
+            hits.push(HitBox {
+                x: card_x,
+                y: vis_y0,
+                w: col_w,
+                h: (vis_y1 - vis_y0).max(0),
+                action: HitAction::Cmd(DashCmd::SpawnVehicle { name: name.clone(), hash: *hash, size: *size }),
+                tooltip: if pt { format!("Spawnar {pretty} ({})", menu::group_label_pub(cls)) } else { format!("Spawn {pretty} ({})", menu::group_label_pub(cls)) },
+                overlay_layer: false,
+            });
+        }
+        *scroll_clip = Some((t_start, texts.len(), grid_top, clip_bot));
+
+        // Dropdown overlay if open
+        if veh_drop_open {
+            let mut classes: Vec<String> = Vec::new();
+            for (cls, ..) in vehicles {
+                if !classes.contains(cls) {
+                    classes.push(cls.clone());
+                }
+            }
+            let item_h = s(24);
+            let max_items = 14usize.min(classes.len() + 1);
+            let dh = (max_items as i32) * item_h + s(8);
+            fill_round_rect(px, bw, bh, dx, drop_y, drop_w, dh, s(8), 0x0011_0C26, Some(CYAN));
+            let mut dy = drop_y + s(4);
+            // "All classes"
+            let ahov = hx >= dx + s(4) && hx < dx + drop_w - s(4) && hy >= dy && hy < dy + item_h;
+            if ahov || veh_class.is_none() {
+                fill_round_rect(px, bw, bh, dx + s(4), dy, drop_w - s(8), item_h, s(5), if ahov { 0x002B_1D59 } else { BG_CARD }, None);
+            }
+            texts.push(TextDraw {
+                text: if pt { "Todas as classes" } else { "All classes" }.into(),
+                rect: RECT { left: dx + s(12), top: dy, right: dx + drop_w - s(8), bottom: dy + item_h },
+                rgb: if veh_class.is_none() { CYAN } else { TEXT_HI },
+                size: 0,
+                align: DT_LEFT,
+            });
+            hits.push(HitBox { x: dx + s(4), y: dy, w: drop_w - s(8), h: item_h, action: HitAction::PickVehClass(None), tooltip: String::new(), overlay_layer: true });
+            dy += item_h;
+            for cls in classes.into_iter().take(max_items.saturating_sub(1)) {
+                let sel = veh_class == Some(cls.as_str());
+                let ihov = hx >= dx + s(4) && hx < dx + drop_w - s(4) && hy >= dy && hy < dy + item_h;
+                if ihov || sel {
+                    fill_round_rect(px, bw, bh, dx + s(4), dy, drop_w - s(8), item_h, s(5), if ihov { 0x002B_1D59 } else { BG_CARD }, None);
+                }
+                texts.push(TextDraw {
+                    text: menu::group_label_pub(&cls),
+                    rect: RECT { left: dx + s(12), top: dy, right: dx + drop_w - s(8), bottom: dy + item_h },
+                    rgb: if sel { CYAN } else { TEXT_HI },
+                    size: 0,
+                    align: DT_LEFT,
+                });
+                hits.push(HitBox { x: dx + s(4), y: dy, w: drop_w - s(8), h: item_h, action: HitAction::PickVehClass(Some(cls)), tooltip: String::new(), overlay_layer: true });
+                dy += item_h;
+            }
+        }
+        return (grid_top - cy) + total_rows as i32 * row_step + s(12);
+    }
+
+    // Sub-tab 1 (Tuning & Controls: sections 15 + 17) or Sub-tab 2 (Looks & Garage: sections 16 + 14)
+    let items: Vec<usize> = if sub_tab == 1 {
+        let mut v = collect_section_items(17);
+        v.extend(collect_section_items(15));
+        v
+    } else {
+        let mut v = collect_section_items(16);
+        v.extend(collect_section_items(14));
+        v.extend([10, 4]); // Bring nearest vehicle, remove spawned
+        v
+    };
+    let list_top = y;
+    let row_h = s(42);
+    let step = row_h + s(7);
+    let t_start = texts.len();
+    for (idx, &id) in items.iter().enumerate() {
+        let ry = list_top + idx as i32 * step - scroll;
+        if ry < list_top || ry + row_h > clip_bot {
+            continue;
+        }
+        draw_feature_row(px, bw, bh, texts, hits, id, cx, ry, cw, row_h, hx, hy, &s, false);
+    }
+    *scroll_clip = Some((t_start, texts.len(), list_top, clip_bot));
+    (list_top - cy) + items.len() as i32 * step + s(12)
+}
+
+// --- WEAPONS TAB (Quick Toggles + Working Kits + 2-Column Icon Grid) ---
+
+#[allow(clippy::too_many_arguments)]
+fn paint_weapons_tab(
+    px: &mut [u32],
+    bw: i32,
+    bh: i32,
+    texts: &mut Vec<TextDraw>,
+    hits: &mut Vec<HitBox>,
+    scroll_clip: &mut Option<(usize, usize, i32, i32)>,
+    cx: i32,
+    cy: i32,
+    cw: i32,
+    clip_top: i32,
+    clip_bot: i32,
+    sub_tab: usize,
+    scroll: i32,
+    focus: FocusInput,
+    wep_q: &str,
+    wep_cat: Option<WeaponIcon>,
+    wep_drop_open: bool,
+    weapons: &[(u32, String, WeaponIcon)],
+    hx: i32,
+    hy: i32,
+    s: impl Fn(i32) -> i32,
+    pt: bool,
+) -> i32 {
+    let mut y = cy;
+
+    // Row 1: 4 Quick Toggles (Infinite Ammo, No Reload, Auto Suppressor, Equip in Hand)
+    let t_h = s(34);
+    let gap = s(8);
+    let tw = (cw - gap * 3) / 4;
+    let toggles: [(&str, bool, DashCmd); 4] = [
+        (if pt { "Mun. infinita" } else { "Inf. ammo" }, crate::player::AMMO.load(Ordering::Relaxed), DashCmd::RunAction(27)),
+        (if pt { "Sem recarga" } else { "No reload" }, crate::toggles::is_on(0), DashCmd::RunAction(TOGGLE)),
+        (if pt { "Silenciador" } else { "Suppressor" }, crate::people::AUTO_SUPPRESSOR.load(Ordering::Relaxed), DashCmd::ToggleAutoSupp),
+        (if pt { "Na mão" } else { "In hand" }, crate::people::EQUIP_IN_HAND.load(Ordering::Relaxed), DashCmd::ToggleEquipHand),
+    ];
+    for (i, (lbl, on, cmd)) in toggles.into_iter().enumerate() {
+        let tx = cx + i as i32 * (tw + gap);
+        fill_round_rect(px, bw, bh, tx, y, tw, t_h, s(7), BG_CARD, Some(if on { MAGENTA } else { BORDER_SUBTLE }));
+        texts.push(TextDraw { text: lbl.into(), rect: RECT { left: tx + s(8), top: y, right: tx + tw - s(64), bottom: y + t_h }, rgb: TEXT_HI, size: 0, align: DT_LEFT });
+        draw_pill_toggle(px, bw, bh, texts, tx + tw - s(60), y + s(5), s(54), t_h - s(10), on, &s);
+        hits.push(HitBox { x: tx, y, w: tw, h: t_h, action: HitAction::Cmd(cmd), tooltip: lbl.into(), overlay_layer: false });
+    }
+    y += t_h + s(10);
+
+    // Row 2: Kits Prontos Strip (Give All, Refill Ammo, 6 Builtin Kits!)
+    let kh = s(30);
+    let kit_btns: [(&str, DashCmd); 8] = [
+        (if pt { "Dar todas" } else { "Give all" }, DashCmd::RunAction(49)),
+        (if pt { "Recarregar" } else { "Refill" }, DashCmd::RunAction(229)),
+        (if pt { "Assalto" } else { "Assault" }, DashCmd::ApplyKit(0)),
+        ("SMG", DashCmd::ApplyKit(1)),
+        (if pt { "Escopeta" } else { "Shotgun" }, DashCmd::ApplyKit(2)),
+        ("Sniper", DashCmd::ApplyKit(3)),
+        (if pt { "Pesado" } else { "Heavy" }, DashCmd::ApplyKit(4)),
+        ("Criminal", DashCmd::ApplyKit(5)),
+    ];
+    let kgap = s(6);
+    let kw = (cw - kgap * 7) / 8;
+    for (i, (lbl, cmd)) in kit_btns.into_iter().enumerate() {
+        let kx = cx + i as i32 * (kw + kgap);
+        let hov = hx >= kx && hx < kx + kw && hy >= y && hy < y + kh;
+        if i == 0 {
+            fill_round_grad(px, bw, bh, kx, y, kw, kh, s(6), if hov { CORAL } else { MAGENTA }, if hov { MAGENTA } else { CORAL });
+        } else {
+            fill_round_rect(px, bw, bh, kx, y, kw, kh, s(6), if hov { BG_CARD_HOV } else { BG_PILL }, Some(if hov { CYAN } else { BORDER_SUBTLE }));
+        }
+        texts.push(TextDraw { text: lbl.into(), rect: RECT { left: kx + s(2), top: y, right: kx + kw - s(2), bottom: y + kh }, rgb: if i == 0 { 0x00FF_FFFF } else { TEXT_HI }, size: 4, align: DT_CENTER });
+        hits.push(HitBox { x: kx, y, w: kw, h: kh, action: HitAction::Cmd(cmd), tooltip: if pt { format!("Equipar {lbl} (com silenciador se ativo)") } else { format!("Equip {lbl}") }, overlay_layer: false });
+    }
+    y += kh + s(10);
+
+    // Row 3: Sub-tabs [Arsenal (N)] [Opções & Balas]
+    let sub_labels = if pt {
+        [format!("Arsenal ({})", weapons.len()), "Balas & Opções".into()]
+    } else {
+        [format!("Weapons ({})", weapons.len()), "Bullets & Options".into()]
+    };
+    let mut sx = cx;
+    let sh = s(28);
+    for (idx, lbl) in sub_labels.iter().enumerate() {
+        let sw = s(154);
+        let active = sub_tab == idx;
+        let hov = hx >= sx && hx < sx + sw && hy >= y && hy < y + sh;
+        if active {
+            fill_round_grad(px, bw, bh, sx, y, sw, sh, s(6), MAGENTA, CORAL);
+        } else {
+            fill_round_rect(px, bw, bh, sx, y, sw, sh, s(6), if hov { BG_CARD_HOV } else { BG_PILL }, Some(BORDER_SUBTLE));
+        }
+        texts.push(TextDraw { text: lbl.clone(), rect: RECT { left: sx + s(6), top: y, right: sx + sw - s(6), bottom: y + sh }, rgb: if active { 0x00FF_FFFF } else { TEXT_MID }, size: 4, align: DT_CENTER });
+        hits.push(HitBox { x: sx, y, w: sw, h: sh, action: HitAction::SubTab(idx), tooltip: String::new(), overlay_layer: false });
+        sx += sw + s(8);
+    }
+    y += sh + s(10);
+
+    if sub_tab == 0 {
+        // Search + Category Filter Dropdown
+        let bar_h = s(32);
+        let drop_w = s(180);
+        let search_w = cw - drop_w - s(10);
+        let s_active = focus == FocusInput::Weapon;
+        fill_round_rect(px, bw, bh, cx, y, search_w, bar_h, s(7), BG_INPUT, Some(if s_active { CYAN } else { BORDER_SUBTLE }));
+        let q_disp = if wep_q.is_empty() {
+            if s_active { "|".into() } else if pt { "Buscar arma por nome...".into() } else { "Search weapon by name...".into() }
+        } else if s_active {
+            format!("{wep_q}|")
+        } else {
+            wep_q.to_string()
+        };
+        texts.push(TextDraw { text: q_disp, rect: RECT { left: cx + s(10), top: y, right: cx + search_w - s(24), bottom: y + bar_h }, rgb: if wep_q.is_empty() { TEXT_DIM } else { TEXT_HI }, size: 1, align: DT_LEFT });
+        hits.push(HitBox { x: cx, y, w: search_w, h: bar_h, action: HitAction::Focus(FocusInput::Weapon), tooltip: String::new(), overlay_layer: false });
+        if !wep_q.is_empty() {
+            let clx = cx + search_w - s(24);
+            texts.push(TextDraw { text: "✕".into(), rect: RECT { left: clx, top: y, right: clx + s(20), bottom: y + bar_h }, rgb: TEXT_MID, size: 0, align: DT_CENTER });
+            hits.push(HitBox { x: clx, y, w: s(24), h: bar_h, action: HitAction::ClearSearch(FocusInput::Weapon), tooltip: String::new(), overlay_layer: false });
+        }
+
+        let dx = cx + search_w + s(10);
+        let dhov = hx >= dx && hx < dx + drop_w && hy >= y && hy < y + bar_h;
+        fill_round_rect(px, bw, bh, dx, y, drop_w, bar_h, s(7), if dhov || wep_drop_open { BG_CARD_HOV } else { BG_CARD }, Some(if wep_drop_open { CYAN } else { BORDER_SUBTLE }));
+        let cat_lbl = wep_cat.map(|c| icons::weapon_cat_label(c, pt)).unwrap_or(if pt { "Todas categorias" } else { "All categories" });
+        texts.push(TextDraw { text: format!("{cat_lbl}  ▾"), rect: RECT { left: dx + s(10), top: y, right: dx + drop_w - s(8), bottom: y + bar_h }, rgb: TEXT_HI, size: 0, align: DT_LEFT });
+        hits.push(HitBox { x: dx, y, w: drop_w, h: bar_h, action: HitAction::ToggleWepCatDrop, tooltip: if pt { "Filtrar por tipo de arma".into() } else { "Filter by weapon category".into() }, overlay_layer: false });
+
+        let drop_y = y + bar_h + s(4);
+        y += bar_h + s(10);
+
+        let ql = wep_q.to_ascii_lowercase();
+        let filtered: Vec<&(u32, String, WeaponIcon)> = weapons
+            .iter()
+            .filter(|(_, name, cat)| {
+                if let Some(want) = wep_cat && *cat != want {
+                    return false;
+                }
+                if ql.is_empty() {
+                    return true;
+                }
+                name.to_ascii_lowercase().contains(&ql) || icons::weapon_cat_label(*cat, pt).to_ascii_lowercase().contains(&ql)
+            })
+            .collect();
+
+        texts.push(TextDraw {
+            text: if pt {
+                format!("{} exibidas · clique para receber com munição cheia", filtered.len())
+            } else {
+                format!("{} shown · click to receive with full ammo", filtered.len())
+            },
+            rect: RECT { left: cx, top: y, right: cx + cw, bottom: y + s(18) },
+            rgb: TEXT_DIM,
+            size: 0,
+            align: DT_LEFT,
+        });
+        y += s(22);
+
+        let grid_top = y;
+        let gap = s(10);
+        let col_w = (cw - gap) / 2;
+        let card_h = s(54);
+        let row_step = card_h + s(8);
+        let total_rows = (filtered.len() + 1) / 2;
+        let t_start = texts.len();
+
+        for (idx, (hash, name, cat)) in filtered.iter().enumerate() {
+            let row = idx / 2;
+            let col = idx % 2;
+            let card_y = grid_top + row as i32 * row_step - scroll;
+            if card_y + card_h <= grid_top || card_y >= clip_bot {
+                continue;
+            }
+            let card_x = cx + col as i32 * (col_w + gap);
+            let vis_y0 = card_y.max(grid_top);
+            let vis_y1 = (card_y + card_h).min(clip_bot);
+            let hov = !wep_drop_open && hx >= card_x && hx < card_x + col_w && hy >= vis_y0 && hy < vis_y1;
+            fill_round_rect_clip(px, bw, bh, grid_top, clip_bot, card_x, card_y, col_w, card_h, s(8), if hov { BG_CARD_HOV } else { BG_CARD }, Some(if hov { BORDER_GLOW } else { BORDER_SUBTLE }));
+
+            let ix = card_x + s(7);
+            let iy = card_y + s(6);
+            let iw = s(76);
+            let ih = card_h - s(12);
+            fill_round_rect_clip(px, bw, bh, grid_top, clip_bot, ix, iy, iw, ih, s(6), 0x000D_0920, Some(if hov { CYAN } else { 0x0024_1B47 }));
+            icons::draw_weapon_icon(px, bw, bh, grid_top, clip_bot, *cat, name, *hash, ix, iy, iw, ih, hov);
+
+            texts.push(TextDraw {
+                text: name.clone(),
+                rect: RECT { left: ix + iw + s(10), top: card_y + s(7), right: card_x + col_w - s(10), bottom: card_y + s(29) },
+                rgb: if hov { 0x00FF_FFFF } else { TEXT_HI },
+                size: 2,
+                align: DT_LEFT,
+            });
+            texts.push(TextDraw {
+                text: icons::weapon_cat_label(*cat, pt).into(),
+                rect: RECT { left: ix + iw + s(10), top: card_y + s(28), right: card_x + col_w - s(10), bottom: card_y + card_h - s(6) },
+                rgb: if hov { CYAN } else { TEXT_MID },
+                size: 0,
+                align: DT_LEFT,
+            });
+            hits.push(HitBox {
+                x: card_x,
+                y: vis_y0,
+                w: col_w,
+                h: (vis_y1 - vis_y0).max(0),
+                action: HitAction::Cmd(DashCmd::GiveWeapon { hash: *hash, name: name.clone() }),
+                tooltip: if pt { format!("Entregar {name}") } else { format!("Give {name}") },
+                overlay_layer: false,
+            });
+        }
+        *scroll_clip = Some((t_start, texts.len(), grid_top, clip_bot));
+
+        if wep_drop_open {
+            let item_h = s(24);
+            let dh = (ALL_WEAPON_CATS.len() as i32 + 1) * item_h + s(8);
+            fill_round_rect(px, bw, bh, dx, drop_y, drop_w, dh, s(8), 0x0011_0C26, Some(CYAN));
+            let mut dy = drop_y + s(4);
+            let ahov = hx >= dx + s(4) && hx < dx + drop_w - s(4) && hy >= dy && hy < dy + item_h;
+            if ahov || wep_cat.is_none() {
+                fill_round_rect(px, bw, bh, dx + s(4), dy, drop_w - s(8), item_h, s(5), if ahov { 0x002B_1D59 } else { BG_CARD }, None);
+            }
+            texts.push(TextDraw {
+                text: if pt { "Todas categorias" } else { "All categories" }.into(),
+                rect: RECT { left: dx + s(12), top: dy, right: dx + drop_w - s(8), bottom: dy + item_h },
+                rgb: if wep_cat.is_none() { CYAN } else { TEXT_HI },
+                size: 0,
+                align: DT_LEFT,
+            });
+            hits.push(HitBox { x: dx + s(4), y: dy, w: drop_w - s(8), h: item_h, action: HitAction::PickWepCat(None), tooltip: String::new(), overlay_layer: true });
+            dy += item_h;
+            for cat in ALL_WEAPON_CATS {
+                let sel = wep_cat == Some(cat);
+                let ihov = hx >= dx + s(4) && hx < dx + drop_w - s(4) && hy >= dy && hy < dy + item_h;
+                if ihov || sel {
+                    fill_round_rect(px, bw, bh, dx + s(4), dy, drop_w - s(8), item_h, s(5), if ihov { 0x002B_1D59 } else { BG_CARD }, None);
+                }
+                texts.push(TextDraw {
+                    text: icons::weapon_cat_label(cat, pt).into(),
+                    rect: RECT { left: dx + s(12), top: dy, right: dx + drop_w - s(8), bottom: dy + item_h },
+                    rgb: if sel { CYAN } else { TEXT_HI },
+                    size: 0,
+                    align: DT_LEFT,
+                });
+                hits.push(HitBox { x: dx + s(4), y: dy, w: drop_w - s(8), h: item_h, action: HitAction::PickWepCat(Some(cat)), tooltip: String::new(), overlay_layer: true });
+                dy += item_h;
+            }
+        }
+        return (grid_top - cy) + total_rows as i32 * row_step + s(12);
+    }
+
+    // Sub-tab 1: Bullets & Options (Section 13 + Weapons Anywhere)
+    let mut items = collect_section_items(13);
+    items.push(TOGGLE + 24);
+    let list_top = y;
+    let row_h = s(42);
+    let step = row_h + s(7);
+    let t_start = texts.len();
+    for (idx, &id) in items.iter().enumerate() {
+        let ry = list_top + idx as i32 * step - scroll;
+        if ry < list_top || ry + row_h > clip_bot {
+            continue;
+        }
+        draw_feature_row(px, bw, bh, texts, hits, id, cx, ry, cw, row_h, hx, hy, &s, false);
+    }
+    *scroll_clip = Some((t_start, texts.len(), list_top, clip_bot));
+    (list_top - cy) + items.len() as i32 * step + s(12)
+}
+
+// --- GENERIC SECTION VIEW (Player, Body & Clothes, People, World, Police, Teleport, Money, Story, Camera & HUD, Menu) ---
+
+#[allow(clippy::too_many_arguments)]
+fn paint_generic_section(
+    px: &mut [u32],
+    bw: i32,
+    bh: i32,
+    texts: &mut Vec<TextDraw>,
+    hits: &mut Vec<HitBox>,
+    scroll_clip: &mut Option<(usize, usize, i32, i32)>,
+    tab: usize,
+    sub_tab: usize,
+    cx: i32,
+    cy: i32,
+    cw: i32,
+    clip_top: i32,
+    clip_bot: i32,
+    scroll: i32,
+    hx: i32,
+    hy: i32,
+    s: impl Fn(i32) -> i32,
+    pt: bool,
+) -> i32 {
+    let mut y = cy;
+    texts.push(TextDraw {
+        text: tr(SECTIONS[tab].0).to_string(),
+        rect: RECT { left: cx, top: y, right: cx + cw, bottom: y + s(26) },
+        rgb: TEXT_HI,
+        size: 3,
+        align: DT_LEFT,
+    });
+    texts.push(TextDraw {
+        text: tr(SECTIONS[tab].1).to_string(),
+        rect: RECT { left: cx, top: y + s(25), right: cx + cw, bottom: y + s(43) },
+        rgb: TEXT_MID,
+        size: 0,
+        align: DT_LEFT,
+    });
+    y += s(48);
+
+    // If this section has sub-sections (e.g. Character & body -> Body, Outfits, Switch), show sub-tab pills!
+    let subs = sub_sections_of(tab);
+    let direct: Vec<usize> = SECTIONS[tab].2.iter().copied().filter(|&i| i < SUB && !matches!(i, 0..=2 | 7 | 20 | 21 | 34 | 45 | 50 | 65 | 79 | 89 | 200..=202 | 204 | 207..=209 | 211 | 212 | 223..=225)).collect();
+
+    let mut active_items: Vec<usize> = Vec::new();
+    if !subs.is_empty() {
+        let mut sx = cx;
+        let sh = s(28);
+        let mut pill_idx = 0usize;
+        if !direct.is_empty() {
+            let sw = s(130);
+            let act = sub_tab == pill_idx;
+            if act {
+                fill_round_grad(px, bw, bh, sx, y, sw, sh, s(6), MAGENTA, CORAL);
+                active_items = direct.clone();
+            } else {
+                fill_round_rect(px, bw, bh, sx, y, sw, sh, s(6), BG_PILL, Some(BORDER_SUBTLE));
+            }
+            texts.push(TextDraw { text: if pt { "Geral" } else { "General" }.into(), rect: RECT { left: sx + s(4), top: y, right: sx + sw - s(4), bottom: y + sh }, rgb: if act { 0x00FF_FFFF } else { TEXT_MID }, size: 4, align: DT_CENTER });
+            hits.push(HitBox { x: sx, y, w: sw, h: sh, action: HitAction::SubTab(pill_idx), tooltip: String::new(), overlay_layer: false });
+            sx += sw + s(8);
+            pill_idx += 1;
+        }
+        for sub_k in subs {
+            let sw = s(156);
+            let act = sub_tab == pill_idx;
+            if act {
+                fill_round_grad(px, bw, bh, sx, y, sw, sh, s(6), MAGENTA, CORAL);
+                active_items = collect_section_items(sub_k);
+            } else {
+                fill_round_rect(px, bw, bh, sx, y, sw, sh, s(6), BG_PILL, Some(BORDER_SUBTLE));
+            }
+            texts.push(TextDraw { text: tr(SECTIONS[sub_k].0).to_string(), rect: RECT { left: sx + s(4), top: y, right: sx + sw - s(4), bottom: y + sh }, rgb: if act { 0x00FF_FFFF } else { TEXT_MID }, size: 4, align: DT_CENTER });
+            hits.push(HitBox { x: sx, y, w: sw, h: sh, action: HitAction::SubTab(pill_idx), tooltip: tr(SECTIONS[sub_k].1).to_string(), overlay_layer: false });
+            sx += sw + s(8);
+            pill_idx += 1;
+        }
+        if active_items.is_empty() {
+            active_items = direct;
+        }
+        y += sh + s(12);
+    } else {
+        active_items = direct;
+    }
+
+    // In Camera & HUD (tab 10), prepend Speedometer + Unit right at the top so it's impossible to miss!
+    if tab == 10 {
+        active_items.insert(0, 203);
+        active_items.insert(0, TOGGLE + 31);
+    }
+
+    let list_top = y;
+    let row_h = s(42);
+    let step = row_h + s(7);
+    let t_start = texts.len();
+    for (idx, &id) in active_items.iter().enumerate() {
+        let ry = list_top + idx as i32 * step - scroll;
+        if ry < list_top || ry + row_h > clip_bot {
+            continue;
+        }
+        let cta = id == 97; // Highlight "Aplicar alterações" with neon gradient!
+        draw_feature_row(px, bw, bh, texts, hits, id, cx, ry, cw, row_h, hx, hy, &s, cta);
+    }
+    *scroll_clip = Some((t_start, texts.len(), list_top, clip_bot));
+    (list_top - cy) + active_items.len() as i32 * step + s(12)
+}
+
+// --- GLOBAL SEARCH VIEW (Features + Vehicles + Weapons in one unified list!) ---
+
+#[allow(clippy::too_many_arguments)]
+fn paint_global_search(
+    px: &mut [u32],
+    bw: i32,
+    bh: i32,
+    texts: &mut Vec<TextDraw>,
+    hits: &mut Vec<HitBox>,
+    scroll_clip: &mut Option<(usize, usize, i32, i32)>,
+    cx: i32,
+    cy: i32,
+    cw: i32,
+    clip_top: i32,
+    clip_bot: i32,
+    scroll: i32,
+    q: &str,
+    vehicles: &[(String, String, u64, f32)],
+    weapons: &[(u32, String, WeaponIcon)],
+    hx: i32,
+    hy: i32,
+    s: impl Fn(i32) -> i32,
+    pt: bool,
+) -> i32 {
+    let ql = q.to_ascii_lowercase();
+    let mut y = cy - scroll;
+    let row_h = s(44);
+    let step = row_h + s(7);
+    let t_start = texts.len();
+
+    // 1. Matching vehicles (up to 16)
+    let vhits: Vec<_> = vehicles.iter().filter(|(cls, n, _, _)| n.to_ascii_lowercase().contains(&ql) || cls.to_ascii_lowercase().contains(&ql) || menu::group_label_pub(cls).to_ascii_lowercase().contains(&ql)).take(16).collect();
+    if !vhits.is_empty() {
+        if y + s(20) > clip_top && y < clip_bot {
+            texts.push(TextDraw { text: if pt { format!("VEÍCULOS ({})", vhits.len()) } else { format!("VEHICLES ({})", vhits.len()) }, rect: RECT { left: cx, top: y, right: cx + cw, bottom: y + s(20) }, rgb: CYAN, size: 4, align: DT_LEFT });
+        }
+        y += s(24);
+        for (cls, name, hash, size) in vhits {
+            if y + row_h > clip_top && y < clip_bot {
+                let vis_y0 = y.max(clip_top);
+                let vis_y1 = (y + row_h).min(clip_bot);
+                let hov = hx >= cx && hx < cx + cw && hy >= vis_y0 && hy < vis_y1;
+                fill_round_rect_clip(px, bw, bh, clip_top, clip_bot, cx, y, cw, row_h, s(8), if hov { BG_CARD_HOV } else { BG_CARD }, Some(if hov { MAGENTA } else { BORDER_SUBTLE }));
+                let ix = cx + s(8);
+                let iy = y + s(6);
+                let iw = s(48);
+                let ih = row_h - s(12);
+                icons::draw_vehicle_icon(px, bw, bh, clip_top, clip_bot, icons::vehicle_icon_for_class(cls, name), name, ix, iy, iw, ih, hov);
+                let pretty = icons::pretty_vehicle_name(name);
+                texts.push(TextDraw { text: format!("{pretty}  ·  {}", menu::group_label_pub(cls)), rect: RECT { left: ix + iw + s(10), top: y, right: cx + cw - s(90), bottom: y + row_h }, rgb: TEXT_HI, size: 2, align: DT_LEFT });
+                texts.push(TextDraw { text: if pt { "Spawnar" } else { "Spawn" }.into(), rect: RECT { left: cx + cw - s(84), top: y, right: cx + cw - s(10), bottom: y + row_h }, rgb: CYAN, size: 0, align: DT_RIGHT });
+                hits.push(HitBox { x: cx, y: vis_y0, w: cw, h: (vis_y1 - vis_y0).max(0), action: HitAction::Cmd(DashCmd::SpawnVehicle { name: name.clone(), hash: *hash, size: *size }), tooltip: pretty, overlay_layer: false });
+            }
+            y += step;
+        }
+        y += s(6);
+    }
+
+    // 2. Matching weapons (up to 16)
+    let whits: Vec<_> = weapons.iter().filter(|(_, n, cat)| n.to_ascii_lowercase().contains(&ql) || icons::weapon_cat_label(*cat, pt).to_ascii_lowercase().contains(&ql)).take(16).collect();
+    if !whits.is_empty() {
+        if y + s(20) > clip_top && y < clip_bot {
+            texts.push(TextDraw { text: if pt { format!("ARMAS ({})", whits.len()) } else { format!("WEAPONS ({})", whits.len()) }, rect: RECT { left: cx, top: y, right: cx + cw, bottom: y + s(20) }, rgb: MAGENTA, size: 4, align: DT_LEFT });
+        }
+        y += s(24);
+        for (hash, name, cat) in whits {
+            if y + row_h > clip_top && y < clip_bot {
+                let vis_y0 = y.max(clip_top);
+                let vis_y1 = (y + row_h).min(clip_bot);
+                let hov = hx >= cx && hx < cx + cw && hy >= vis_y0 && hy < vis_y1;
+                fill_round_rect_clip(px, bw, bh, clip_top, clip_bot, cx, y, cw, row_h, s(8), if hov { BG_CARD_HOV } else { BG_CARD }, Some(if hov { MAGENTA } else { BORDER_SUBTLE }));
+                let ix = cx + s(8);
+                let iy = y + s(6);
+                let iw = s(48);
+                let ih = row_h - s(12);
+                icons::draw_weapon_icon(px, bw, bh, clip_top, clip_bot, *cat, name, *hash, ix, iy, iw, ih, hov);
+                texts.push(TextDraw { text: format!("{name}  ·  {}", icons::weapon_cat_label(*cat, pt)), rect: RECT { left: ix + iw + s(10), top: y, right: cx + cw - s(90), bottom: y + row_h }, rgb: TEXT_HI, size: 2, align: DT_LEFT });
+                texts.push(TextDraw { text: if pt { "Equipar" } else { "Equip" }.into(), rect: RECT { left: cx + cw - s(84), top: y, right: cx + cw - s(10), bottom: y + row_h }, rgb: CYAN, size: 0, align: DT_RIGHT });
+                hits.push(HitBox { x: cx, y: vis_y0, w: cw, h: (vis_y1 - vis_y0).max(0), action: HitAction::Cmd(DashCmd::GiveWeapon { hash: *hash, name: name.clone() }), tooltip: name.clone(), overlay_layer: false });
+            }
+            y += step;
+        }
+        y += s(6);
+    }
+
+    // 3. Matching Trainer features
+    let fhits = menu::search_action_ids(&ql);
+    if !fhits.is_empty() {
+        if y + s(20) > clip_top && y < clip_bot {
+            texts.push(TextDraw { text: if pt { format!("FUNÇÕES ({})", fhits.len()) } else { format!("FEATURES ({})", fhits.len()) }, rect: RECT { left: cx, top: y, right: cx + cw, bottom: y + s(20) }, rgb: CORAL, size: 4, align: DT_LEFT });
+        }
+        y += s(24);
+        for id in fhits.into_iter().take(24) {
+            if y >= clip_top && y + row_h <= clip_bot {
+                draw_feature_row(px, bw, bh, texts, hits, id, cx, y, cw, row_h, hx, hy, &s, id == 97);
+            }
+            y += step;
+        }
+    }
+
+    *scroll_clip = Some((t_start, texts.len(), clip_top, clip_bot));
+    (y + scroll - cy) + s(16)
+}

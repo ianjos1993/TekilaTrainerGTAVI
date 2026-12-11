@@ -11,6 +11,9 @@ use std::thread::JoinHandle;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+use windows_sys::Win32::UI::Input::{GetRawInputData, HRAWINPUT, RAWINPUTHEADER, RID_HEADER, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub(crate) static KEY_OPEN: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0x77);
@@ -74,6 +77,9 @@ fn key_of(vk: u16, typing: bool) -> Option<Key> {
             0x08 => return Some(Key::Bksp),
             0x1b => return Some(Key::Esc),
             0x20 => return Some(Key::Char(' ')),
+            0xbd | 0x6d => return Some(Key::Char('-')),
+            0xbe | 0x6e => return Some(Key::Char('.')),
+            0xbc => return Some(Key::Char(',')),
             0x30..=0x39 | 0x41..=0x5a => return Some(Key::Char((vk as u8).to_ascii_lowercase() as char)),
             _ => {}
         }
@@ -96,7 +102,7 @@ unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
 }
 
 unsafe fn keyboard_inner(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 && OPEN.load(Ordering::Relaxed) && crate::game_focused() {
+    if code == HC_ACTION as i32 && OPEN.load(Ordering::Relaxed) && crate::game_focused() && !crate::dashboard::MODERN_UI.load(Ordering::Relaxed) {
         let k = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
         let (vk, down, typing) = (k.vkCode as u16, wp == WM_KEYDOWN as usize || wp == WM_SYSKEYDOWN as usize, TYPING.load(Ordering::Relaxed));
         let alt = k.flags & LLKHF_ALTDOWN != 0;
@@ -114,7 +120,7 @@ unsafe fn keyboard_inner(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
 }
 const ROWS: usize = 16;
-const CLASS: &str = "worldsmith_menu";
+const CLASS: &str = "unbk_trainer_menu";
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Kind {
@@ -146,7 +152,7 @@ enum Row {
     Saved(usize),
 }
 
-const SYNONYMS: [(&str, &[&str]); 21] = [
+const SYNONYMS: [(&str, &[&str]); 25] = [
     ("defaults", &["reset"]),
     ("criminal", &["jason:", "lucia:"]),
     ("profile", &["jason:", "lucia:"]),
@@ -168,6 +174,10 @@ const SYNONYMS: [(&str, &[&str]); 21] = [
     ("skin", &["outfit", "person"]),
     ("color", &["colour", "vignette"]),
     ("colour", &["vignette"]),
+    ("kit", &["weapon kits", "loadout"]),
+    ("loadout", &["weapon kits"]),
+    ("suppressor", &["weapon kits", "attachments"]),
+    ("silencer", &["weapon kits", "attachments"]),
 ];
 
 fn rank(label: &str, section: &str, query: &str) -> Option<u8> {
@@ -199,6 +209,7 @@ struct Found {
 }
 
 struct Search {
+    command: Option<usize>,
     text: String,
     hits: Vec<usize>,
     sel: usize,
@@ -232,37 +243,38 @@ fn jump(sel: usize, n: usize, d: i32) -> usize {
     (sel as i64 + d as i64).clamp(0, n.saturating_sub(1) as i64) as usize
 }
 
-const TOGGLE: usize = 100;
+pub(crate) const TOGGLE: usize = 100;
 
-const SUB: usize = 900;
+pub(crate) const SUB: usize = 900;
 const TOP: usize = 12;
 
-const SECTIONS: [(&str, &str, &[usize]); 25] = [
+pub(crate) const SECTIONS: [(&str, &str, &[usize]); 26] = [
     ("Player", "Invincible, damage proofs, stamina, focus, fast run, strength, no ragdoll, noclip, fly, heal, armor", &[26, SUB + 12, 28, TOGGLE + 3, TOGGLE + 32, TOGGLE + 38, TOGGLE + 1, TOGGLE + 23, TOGGLE + 39, 43, 29, 51, TOGGLE + 16]),
-    ("Weapons", "Give all weapons, infinite ammo, no reload, bullets, weapons anywhere", &[49, 27, TOGGLE, SUB + 13, TOGGLE + 24]),
-    ("Vehicles", "My vehicles, tuning, looks, controls; spawn, bring, lock, remove", &[SUB + 14, SUB + 15, SUB + 16, SUB + 17, 2, 10, 3, 40, 4, 11]),
+    ("Weapons", "Give all weapons, weapon kits, infinite ammo, no reload, bullets, weapons anywhere", &[49, 229, SUB + 25, 27, TOGGLE, SUB + 13, TOGGLE + 24, 207, 208, 209]),
+    ("Vehicles", "My vehicles, tuning, looks, controls; spawn, bring, lock, remove", &[SUB + 14, SUB + 15, SUB + 16, SUB + 17, 2, 202, 10, 3, 40, 4, 11]),
     ("Character & body", "Switch character, play as someone else, your clothes, body", &[76, 77, SUB + 18, SUB + 19, SUB + 20]),
-    ("People", "Spawn people and enemies, copy someone, saved people, bodyguards, nearby", &[64, 45, 46, 44, 88, 89, 63, 47, 66, 48, 61, 54]),
+    ("People", "Spawn people and enemies, copy someone, saved people, bodyguards, nearby", &[64, 45, 46, 44, 88, 89, 63, 47, 66, 48, 61, 54, 230, 231, 210, 211, 212, 213, 214]),
     ("World", "ESP, weather, time, slow motion, traffic and people, riot, anyone can die, spawn props", &[55, 56, 41, TOGGLE + 22, 31, TOGGLE + 15, TOGGLE + 14, SUB + 21, SUB + 22, TOGGLE + 40, TOGGLE + 41]),
     ("Police", "Wanted level, heat, suspect stars", &[23, 24, 87, 25, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26]),
-    ("Teleport", "Waypoint, mission objective, nuke, forward, up, 10 saved positions", &[9, 53, 74, 5, 6, 7]),
+    ("Teleport", "Waypoint, mission objective, nuke, forward, up, 10 saved positions", &[9, 53, 74, 5, 6, 7, 8, 200, 201, 204]),
     ("Money & Jason & Lucia", "Money; relationship status; Jason's and Lucia's criminal profile", &[SUB + 23, 50, 65, 79]),
     ("Story", "Skip checkpoint, auto-skip on fail, skip cutscenes", &[62, TOGGLE + 28, TOGGLE + 27]),
-    ("Camera & GUI", "First person, free camera, hide HUD, hide prompts, see-through me, no black bars, vignette off or a colour", &[TOGGLE + 29, TOGGLE + 35, TOGGLE + 36, TOGGLE + crate::toggles::HIDE_PROMPTS, TOGGLE + 33, TOGGLE + 42, TOGGLE + 43]),
-    ("Menu", "Menu position, language, keys, reset everything, unload worldsmith", &[42, 98, SUB + 24, 80, 91]),
+    ("Camera & GUI", "First person, free camera, hide HUD, hide prompts, see-through me, no black bars, vignette off or a colour", &[TOGGLE + 29, TOGGLE + 35, TOGGLE + 36, 205, 215, TOGGLE + crate::toggles::HIDE_PROMPTS, TOGGLE + 33, TOGGLE + 42, TOGGLE + 43]),
+    ("Menu", "Menu position, language, keys, reset everything, credits, unload Tekila Trainer", &[234, 42, 98, SUB + 24, 206, 80, 216, 91]),
     ("Damage proofs", "Bullets, fire, blasts, staggers, falls", &[TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 18, TOGGLE + 2]),
     ("Bullets", "Fire bullets, explosive bullets", &[TOGGLE + 37, TOGGLE + 10]),
     ("My vehicles", "Your own cars: bring, claim, call, copy, remove, tracker, autopilot", &[71, 22, 34, 20, 21, 32, 72]),
     ("Vehicle tuning", "Repair, flip, max out, boost, refuel, fuel, invincible, auto-repair, nitrous", &[30, 36, 33, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
     ("Vehicle looks", "Clean or filthy, random looks, paint, finish, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12]),
-    ("Controls", "Engine, lights, doors, hazard lights, speedometer", &[67, 68, 69, 70, TOGGLE + 31]),
+    ("Controls", "Engine, lights, doors, hazard lights, speedometer", &[67, 68, 232, 233, 69, 235, 236, 70, TOGGLE + 31, 203]),
     ("Playable characters", "Play as Vicki, Mandy, or back to yourself", &[81, 82, 78]),
     ("Clothes", "Take off / put back; outfit next, remove piece, put piece back", &[60, 90, 57, 58, 59]),
-    ("Body", "Chest and butt jiggle, muscle, weight, body type, apply", &[83, 84, 95, 94, 96, 97]),
+    ("Body", "Chest and butt jiggle, muscle, weight, body type, training, apply", &[83, 84, 95, 94, 96, 226, 227, 228, 97]),
     ("Traffic", "Remove people, remove traffic, aggressive, kill near, clear area", &[TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 73, 75]),
     ("Spawn", "Props and buildings", &[0, 1]),
     ("Money", "Cash, bank, wallet & bank status, no wallet limit, empty the bank", &[85, 13, TOGGLE + 30, 35, 86]),
     ("Keys", "Rebind the menu keys", &[92, 93, 99]),
+    ("Weapon kits", "Ready-made loadouts, custom kits with attachments, save or load a kit", &[217, 218, 219, 220, 221, 222, 223, 224, 225]),
 ];
 
 fn parent(k: usize) -> Option<usize> {
@@ -296,7 +308,7 @@ fn var_group(v: &(String, u32, bool)) -> &'static str {
 }
 
 const ROOT: [&str; 100] = [
-    "Props", "Buildings", "Spawn a vehicle", "Bring nearest vehicle", "Remove last spawn", "50 m forward", "20 m up", "Saved positions", "(retired: Go to saved position)", "To map waypoint", "Get in last spawned vehicle", "Remove spawned vehicles", "Dirt colour", "Give cash (fill wallet)", "Paint (next colour)", "Paint finish (next)", "Respawn as next variant", "Respawn with next upgrade", "Unique look (next)", "Randomize looks", "Copy an owned car to a free garage", "Remove an owned car", "Make this vehicle mine", "Clear wanted level and heat", "Wanted level +1", "Never wanted",
+    "Props", "Buildings", "Spawn a vehicle", "Bring nearest vehicle", "Remove last spawn", "50 m forward", "20 m up", "Saved positions", "Undo last teleport", "To map waypoint", "Get in last spawned vehicle", "Remove spawned vehicles", "Dirt colour", "Give cash (fill wallet)", "Paint (next colour)", "Paint finish (next)", "Respawn as next variant", "Respawn with next upgrade", "Unique look (next)", "Randomize looks", "Copy an owned car to a free garage", "Remove an owned car", "Make this vehicle mine", "Clear wanted level and heat", "Wanted level +1", "Never wanted",
     "Invincible (god mode)", "Infinite ammo", "Infinite stamina", "Heal", "Fix vehicle", "Time of day",
     "Remove tracker", "Max out upgrades", "Call a vehicle from a garage", "Fill the bank",
     "Flip upright", "Boost forward", "Refuel", "Make vehicle filthy",
@@ -316,8 +328,8 @@ const ROOT: [&str; 100] = [
     "Wallet & bank", "Empty the bank", "Max wanted level",
     "Spawn a copy of the nearest person", "Saved people",
     "Put your clothes back on",
-    "Unload worldsmith", "Open the menu", "Act on a prompt",
-    "Weight", "Muscle", "Body type", "Apply body shape",
+    "Unload Tekila Trainer", "Open the menu", "Act on a prompt",
+    "Weight", "Muscle", "Body type", "Apply changes",
     "Language", "First person on controller",
 ];
 
@@ -558,16 +570,16 @@ fn row_label(m: &Menu, r: &Row) -> String {
             let h = *HERE.lock().unwrap();
             let (name, active) = match (*w, k.checked_sub(1)) {
                 (_, None) => (tr("Natural (game decides)"), if *w == 0 { crate::character::BOND.load(Ordering::Relaxed) } else { crate::character::TEMPER[*w - 1].load(Ordering::Relaxed) } == 0),
-                (0, Some(s)) => (if s == 1 && h.partners { "Partners in Crime" } else { crate::character::STATES[s] }, crate::character::BOND.load(Ordering::Relaxed) == *k),
-                (_, Some(t)) => (crate::character::TEMPERS[t], crate::character::TEMPER[*w - 1].load(Ordering::Relaxed) == *k),
+                (0, Some(s)) => (tr(if s == 1 && h.partners { "Partners in Crime" } else { crate::character::STATES[s] }), crate::character::BOND.load(Ordering::Relaxed) == *k),
+                (_, Some(t)) => (tr(crate::character::TEMPERS[t]), crate::character::TEMPER[*w - 1].load(Ordering::Relaxed) == *k),
             };
             if active { format!("{name}: {}", tr("on")) } else { name.into() }
         }
         Row::Action(i) => match *i {
             0..=2 => format!("{}  \u{25b8}  ({})", tr(ROOT[*i]), m.cats[*i].len()),
             7 | 20 | 21 | 34 | 89 => format!("{}  \u{25b8}", tr(ROOT[*i])),
-            50 => format!("{}: {}  \u{25b8}", tr(ROOT[50]), HERE.lock().unwrap().bond),
-            65 | 79 => format!("{}: {}  \u{25b8}", tr(ROOT[*i]), HERE.lock().unwrap().tempers[usize::from(*i == 79)]),
+            50 => format!("{}: {}  \u{25b8}", tr(ROOT[50]), tr(HERE.lock().unwrap().bond)),
+            65 | 79 => format!("{}: {}  \u{25b8}", tr(ROOT[*i]), tr(HERE.lock().unwrap().tempers[usize::from(*i == 79)])),
             25 => format!("{}: {}", tr(ROOT[25]), if crate::wanted::NEVER.load(std::sync::atomic::Ordering::Relaxed) { "on" } else { "off" }),
             26..=28 => {
                 let f = [&crate::player::GOD, &crate::player::AMMO, &crate::player::STAMINA][*i - 26];
@@ -575,6 +587,36 @@ fn row_label(m: &Menu, r: &Row) -> String {
             }
             t @ (105 | 106) => crate::toggles::level_label(t - 105),
             143 => crate::toggles::vignette_label(),
+            200 => tr("Teleport to coordinates").into(),
+            201 => tr("Name a saved position").into(),
+            202 => tr("Spawn vehicle by model name").into(),
+            204 => tr("Find named location").into(),
+            205 => tr("Clean recording mode").into(),
+            206 => tr("Reload menu theme").into(),
+            207 => tr("Give weapon by name").into(),
+            208 => tr("Save weapon set").into(),
+            209 => tr("Load weapon set").into(),
+            210 => tr("Scan nearby NPCs").into(),
+            211 => tr("Command a nearby NPC").into(),
+            212 => tr("Play a scenario animation").into(),
+            213 => tr("Replay scenario animation").into(),
+            214 => tr("Stop scenario animation").into(),
+            215 => tr("Ghost Observer").into(),
+            226..=228 => crate::body::training_label(*i - 226),
+            229 => tr("Refill ammo only").into(),
+            230 => tr("Take clothes off").into(),
+            231 => tr("Put clothes back").into(),
+            232 => tr("Turn high beam on").into(),
+            233 => tr("Turn high beam off").into(),
+            234 => tr("Modern dashboard (Mouse)").into(),
+            235 => format!("{}: {}", tr("Left indicator"), if crate::car::IND_LEFT.load(Ordering::Relaxed) { "on" } else { "off" }),
+            236 => format!("{}: {}", tr("Right indicator"), if crate::car::IND_RIGHT.load(Ordering::Relaxed) { "on" } else { "off" }),
+            216 => tr("Credits").into(),
+            217..=222 => tr(crate::people::BUILTIN_KITS[i - 217].0).into(),
+            223 => tr("Apply loadout by name").into(),
+            224 => tr("Save current kit (with attachments)").into(),
+            225 => tr("Equip custom kit").into(),
+            203 => format!("{}: {}", tr("Speedometer unit"), speed_unit(false).0),
             k @ TOGGLE.. => format!("{}: {}", tr(crate::toggles::NAMES[k - TOGGLE]), if crate::toggles::is_on(k - TOGGLE) { "on" } else { "off" }),
             40 => if HERE.lock().unwrap().locked { tr("Unlock car") } else { tr("Lock car") }.into(),
             41 => format!("{}: {}", tr(ROOT[41]), tr(crate::toggles::WEATHERS[crate::toggles::WEATHER.load(Ordering::Relaxed) as usize % crate::toggles::WEATHERS.len()].0)),
@@ -606,7 +648,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
             47 => crate::people::squad_label(),
             66 => crate::people::guard_count_label(),
             55 => crate::esp::label(),
-            60 => format!("{}: {}", tr(ROOT[60]), if crate::outfit::active() { "on" } else { "off" }),
+            60 => tr(ROOT[60]).into(),
             61 => format!("{}: {}", tr(ROOT[61]), if crate::outfit::guards_bare() { "on" } else { "off" }),
             56 => crate::esp::range_label(),
             42 => format!("{}: {}", tr("Menu"), tr(CORNERS[CORNER.load(Ordering::Relaxed) % 4])),
@@ -708,10 +750,22 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
     if i == 98 {
         return crate::lang::step(true);
     }
+    if i == 234 {
+        crate::dashboard::MODERN_UI.store(true, Ordering::Relaxed);
+        crate::dashboard::on_open();
+        return tr("Modern dashboard (Mouse)").into();
+    }
     let Some((ped, p, f)) = me(g) else { return tr("no player").into() };
     match i {
         t @ (105 | 106) => crate::toggles::cycle_level(t - 105),
         143 => crate::toggles::step_vignette(true),
+        229 => crate::people::refill_ammo_only(g),
+        230 => crate::people::change_nearby_clothes(g, true),
+        231 => crate::people::change_nearby_clothes(g, false),
+        232 => crate::car::high_beam(true),
+        233 => crate::car::high_beam(false),
+        235 => crate::car::turn_left(),
+        236 => crate::car::turn_right(),
         t if t == TOGGLE + crate::toggles::JETPACK && !crate::toggles::is_on(crate::toggles::JETPACK) && crate::toggles::in_vehicle() => tr("get out of the car first").into(),
         k @ TOGGLE.. => format!("{} {}", tr(crate::toggles::NAMES[k - TOGGLE]), if crate::toggles::toggle(k - TOGGLE) { tr("on") } else { tr("off") }),
         40 => match crate::spawn::nearest_vehicle(g, 3.0) {
@@ -759,7 +813,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             static ARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
             if !ARMED.lock().unwrap().take().is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
                 *ARMED.lock().unwrap() = Some(std::time::Instant::now());
-                return tr("Press again to unload worldsmith (back after a game restart)").into();
+                return tr("Press again to unload Tekila Trainer (back after a game restart)").into();
             }
             request_unload()
         }
@@ -786,6 +840,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         57 => crate::outfit::next_outfit(g),
         58 => crate::outfit::remove_piece(g),
         59 => crate::outfit::put_back(g),
+        60 if crate::outfit::active() => tr("Your outfit is already removed").into(),
         60 => crate::outfit::toggle(g),
         61 => crate::outfit::toggle_guards(g),
         46 => crate::people::cycle_count(),
@@ -861,7 +916,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             let (e, car) = carried(g, ped);
             let p = if car { crate::game::world_position(e).unwrap_or(p) } else { p };
             let to = if i == 5 { [p[0] + f[0] * 50.0, p[1] + f[1] * 50.0, p[2]] } else { [p[0], p[1], p[2] + 20.0] };
-            if !crate::spawn::teleport(g, e, to) {
+            if !crate::positions::teleport(g, e, to) {
                 return tr("teleport failed").into();
             }
             if car && i == 5 {
@@ -879,6 +934,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             crate::settings::reset_all(g)
         }
         7 => (0..crate::positions::COUNT).map(crate::positions::label).collect::<Vec<_>>().join(" | "),
+        8 => crate::positions::undo(g, ped),
         9 => teleport_waypoint(g, ped),
         10 => match crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed) {
             0 => tr("no vehicle spawned yet").into(),
@@ -906,7 +962,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             }
             [tr("flipped"), tr("boost!"), tr("tank full"), tr("as filthy as it gets")][i - 36].to_string()
         }
-        35 => match crate::spawn::fill_bank(g, ped) {
+        35 => match crate::wallet::fill_bank(g, ped) {
             Ok((a, b)) if b > a => tr("bank ${a} -> ${b}").replacen("{a}", &a.to_string(), 1).replacen("{b}", &b.to_string(), 1),
             Ok((a, _)) => tr("the bank is full (${a})").replacen("{a}", &a.to_string(), 1),
             Err(e) => e,
@@ -1040,6 +1096,7 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         66 => at(people::GUARD_COUNT.load(Ordering::Relaxed), people::GUARD_SIZES.len()),
         83 | 84 => at(jiggle::LEVEL[i - 83].load(Ordering::Relaxed), jiggle::LEVELS[i - 83]),
         94..=96 => Some(crate::body::slider(i - 94)),
+        226..=228 => Some(crate::body::training_slider(i - 226)),
         42 => at(CORNER.load(Ordering::Relaxed), CORNERS.len()),
         98 => Some((Some(crate::lang::slider().0), crate::lang::slider().1)),
         99 => at(crate::hotkey::pad_choice(), crate::hotkey::PAD_CHOICES.len()),
@@ -1064,6 +1121,7 @@ fn slide_back(g: &Game, i: usize) -> String {
         66 => people::prev_guard_count(),
         83 | 84 => jiggle::prev(g, i - 83),
         94..=96 => crate::body::step(i - 94, false),
+        226..=228 => crate::body::training_adjust(i - 226, -1),
         42 => {
             let c = (CORNER.load(Ordering::Relaxed) + CORNERS.len() - 1) % CORNERS.len();
             CORNER.store(c, Ordering::Relaxed);
@@ -1079,6 +1137,54 @@ fn slide_back(g: &Game, i: usize) -> String {
     }
 }
 
+fn teleport_named(g: &Game, input: &str) -> String {
+    let Some(catalog) = crate::log::beside("locations.txt").and_then(|path| std::fs::read_to_string(path).ok()) else {
+        return tr("Place locations.txt in the Tekila Trainer settings folder").into();
+    };
+    let words: Vec<_> = input.split_whitespace().collect();
+    if words.is_empty() {
+        return tr("Enter a location ID, name, district, region, or category").into();
+    }
+    let records: Vec<_> = catalog.lines().filter(|line| !line.trim_start().starts_with('#'))
+        .filter_map(|line| {
+            let columns: Vec<_> = line.split('|').map(str::trim).collect();
+            let [id, x, y, z, region, district, category, _, name, ..] = columns.as_slice() else { return None };
+            let position = [x.parse::<f32>().ok()?, y.parse::<f32>().ok()?, z.parse::<f32>().ok()?];
+            if !position.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            let name = name.trim_matches('"');
+            let haystack = format!("{id} {name} {region} {district} {category}").to_lowercase();
+            words.iter().all(|word| haystack.contains(&word.to_lowercase())).then_some((*id, name, position))
+        }).collect();
+    let picked = records.iter().find(|(id, name, _)| id.eq_ignore_ascii_case(input) || name.eq_ignore_ascii_case(input))
+        .or_else(|| (records.len() == 1).then(|| &records[0]));
+    match picked {
+        Some((_, name, [x, y, z])) if *z == 0.0 => {
+            let Some((ped, _, _)) = me(g) else { return tr("no player").into() };
+            teleport_xy(g, ped, *x, *y, name)
+        }
+        Some((_, _, [x, y, z])) => teleport_coords(g, &format!("{x} {y} {z}")),
+        None if records.is_empty() => tr("No matching location").into(),
+        None => records.iter().take(5).map(|(id, name, _)| format!("{id} {name}")).collect::<Vec<_>>().join(" | "),
+    }
+}
+
+fn teleport_coords(g: &Game, input: &str) -> String {
+    let values: Vec<f32> = input.split_whitespace()
+        .map(str::parse).collect::<Result<_, _>>().unwrap_or_default();
+    let [x, y, z] = values.as_slice() else { return tr("Invalid coordinates").into() };
+    if !values.iter().all(|v| v.is_finite()) {
+        return tr("Invalid coordinates").into();
+    }
+    let Some((ped, _, _)) = me(g) else { return tr("no player").into() };
+    let (entity, _) = carried(g, ped);
+    if !crate::positions::teleport(g, entity, [*x, *y, *z]) {
+        return tr("teleport failed").into();
+    }
+    format!("{x:.1}, {y:.1}, {z:.1}")
+}
+
 pub(crate) fn teleport_waypoint(g: &Game, ped: u64) -> String {
     let Some([x, y]) = crate::spawn::waypoint(g) else { return tr("no waypoint set on the map").into() };
     teleport_xy(g, ped, x, y, tr("the waypoint"))
@@ -1087,7 +1193,7 @@ pub(crate) fn teleport_waypoint(g: &Game, ped: u64) -> String {
 fn teleport_xy(g: &Game, ped: u64, x: f32, y: f32, what: &str) -> String {
     let z = crate::spawn::ground_z(g, x, y, 1000.0).unwrap_or(100.0);
     let (e, car) = carried(g, ped);
-    if !crate::spawn::teleport(g, e, [x, y, z + 2.0]) {
+    if !crate::positions::teleport(g, e, [x, y, z + 2.0]) {
         return tr("teleport failed").into();
     }
     let hold = |on: u64| crate::scriptthread::entity_cmd(g.base, e, 0x294E_68AB_8261_0485, &[on]);
@@ -1178,7 +1284,7 @@ fn applies(i: usize, h: &Here) -> bool {
         53 => h.route,
         74 => h.waypoint,
         78 => crate::swap::is_borrowed(),
-        90 => crate::outfit::active(),
+
         48 => crate::people::has_guards(),
         _ => true,
     }
@@ -1303,12 +1409,16 @@ pub fn tick(g: &Game) {
         }
         m.keys = now;
         if edge[0] {
+            RECORDING.store(false, Ordering::Relaxed);
             m.open = !m.open;
             OPEN.store(m.open, Ordering::Relaxed);
             end_search(&mut m);
             KEYS.lock().unwrap().clear();
             if m.open && m.cats[0].is_empty() {
                 load_all(&mut m);
+            }
+            if m.open && crate::dashboard::MODERN_UI.load(Ordering::Relaxed) {
+                crate::dashboard::on_open();
             }
             if m.rows.is_empty() {
                 m.sel = vec![0];
@@ -1321,6 +1431,12 @@ pub fn tick(g: &Game) {
         }
         if !m.open {
             wake(false);
+            return;
+        }
+        if crate::dashboard::MODERN_UI.load(Ordering::Relaxed) {
+            drop(m);
+            crate::dashboard::drain_commands(g);
+            wake(MENU.lock().unwrap().open);
             return;
         }
         if m.search.is_some() {
@@ -1366,7 +1482,7 @@ pub fn tick(g: &Game) {
 }
 
 fn start_search(m: &mut Menu) {
-    m.search = Some(Search { text: String::new(), hits: Vec::new(), sel: 0 });
+    m.search = Some(Search { command: None, text: String::new(), hits: Vec::new(), sel: 0 });
     TYPING.store(true, Ordering::Relaxed);
 }
 
@@ -1377,7 +1493,7 @@ fn end_search(m: &mut Menu) {
 
 fn set_search(m: &mut Menu, text: String) {
     let hits = search_hits(m.index.iter().map(|f| (f.hay.as_str(), f.sec.as_str())), &text);
-    m.search = Some(Search { text, hits, sel: 0 });
+    m.search = Some(Search { command: None, text, hits, sel: 0 });
 }
 
 fn go_to(m: &mut Menu, section: Option<usize>, row: Row) {
@@ -1403,8 +1519,42 @@ fn go_to(m: &mut Menu, section: Option<usize>, row: Row) {
 
 fn search_key(g: &Game, m: &mut Menu, press: Option<Key>) -> Option<Box<dyn FnOnce() -> String>> {
     let s = m.search.as_mut()?;
+    let press = press?;
+    if let Some(command) = s.command {
+        match press {
+            Key::Char(c) if s.text.len() < 100 => s.text.push(c),
+            Key::Bksp => { s.text.pop(); }
+            Key::Esc | Key::Move(6) => end_search(m),
+            Key::Move(5) => {
+                let input = s.text.trim().to_string();
+                let vehicle = m.cats[Kind::Vehicle as usize].iter()
+                    .find(|e| e.name.eq_ignore_ascii_case(&input))
+                    .map(|e| (e.name.clone(), e.hash, e.size));
+                end_search(m);
+                let g = *g;
+                return Some(Box::new(move || match command {
+                    200 => teleport_coords(&g, &input),
+                    201 => crate::positions::rename_from_input(&input),
+                    202 => match vehicle {
+                        Some((name, hash, size)) => spawn_entry(&g, Kind::Vehicle, &name, hash, size),
+                        None => tr("Model not found in vehicle catalog").into(),
+                    },
+                    204 => teleport_named(&g, &input),
+                    207..=209 => crate::people::weapon_catalog_action(&g, command, &input),
+                    211 => crate::people::command_npc(&input),
+                    212 => crate::people::play_scenario(&g, &input),
+                    223 => crate::people::apply_loadout_by_name(&g, &input),
+                    224 => crate::people::save_weapon_kit(&g, &input),
+                    225 => crate::people::load_weapon_kit(&g, &input),
+                    _ => unreachable!(),
+                }));
+            }
+            _ => {}
+        }
+        return None;
+    }
     let n = s.hits.len().max(1);
-    match press? {
+    match press {
         Key::Char(c) if s.text.len() < 40 => {
             let t = format!("{}{c}", s.text);
             set_search(m, t);
@@ -1439,6 +1589,37 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
     let mut job: Option<Box<dyn FnOnce() -> String>> = None;
     match row {
         Row::Search => start_search(m),
+        Row::Action(i @ (200..=202 | 204 | 207..=209 | 211 | 212 | 223..=225)) => {
+            start_search(m);
+            m.search.as_mut().unwrap().command = Some(i);
+        }
+        Row::Action(205) => {
+            job = Some(Box::new(|| {
+                close_with("");
+                RECORDING.store(true, Ordering::Relaxed);
+                String::new()
+            }));
+        }
+        Row::Action(206) => job = Some(Box::new(reload_theme)),
+        Row::Action(210) => {
+            let g = *g;
+            job = Some(Box::new(move || crate::people::scan_npcs(&g)));
+        }
+        Row::Action(i @ (213 | 214)) => job = Some(Box::new(move || crate::people::repeat_scenario(i == 214))),
+        Row::Action(215) => job = Some(Box::new(|| {
+            let on = crate::toggles::toggle_ghost();
+            if on { close_with("Ghost Observer"); }
+            tr(if on { "on" } else { "off" }).into()
+        })),
+        Row::Action(i @ 226..=228) => job = Some(Box::new(move || crate::body::training_adjust(i - 226, i32::from(right)))),
+        Row::Action(216) => job = Some(Box::new(|| tr("Tekila Trainer — based on worldsmith by worldsmithh (GPL-3.0)").into())),
+        Row::Action(i @ 217..=222) => {
+            let g = *g;
+            job = Some(Box::new(move || crate::people::apply_weapon_kit(&g, i - 217)));
+        }
+        Row::Action(203) => {
+            speed_unit(true);
+        }
         Row::Action(i) if i < 3 || i == 45 => {
             let i = if i == 45 { 3 } else { i };
             if i == 2 {
@@ -1453,6 +1634,12 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             m.section = Some(k);
             m.sel.push(0);
             rebuild(m);
+            if SECTIONS.get(k).is_some_and(|s| s.0 == "Body") {
+                job = Some(Box::new(|| {
+                    crate::body::refresh_training();
+                    String::new()
+                }));
+            }
         }
         Row::Group(t, _) => {
             m.path.push(t);
@@ -1594,6 +1781,19 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             143 => "Left / Right: the game's own, off, or a black, red, pink, cyan or orange edge (saved)",
             144 => "No banner while you play: the F6 offers (unlock, flip upright, clear wanted, tracker) stay off",
             142 => "No black bars at the top and bottom of the picture; off is the game's own",
+            216 => "Tekila Trainer — based on worldsmith by worldsmithh (GPL-3.0)",
+            234 => "Switches to the wide neon mouse dashboard with vehicle and weapon icons",
+            226..=228 => "Left / Right adjusts the level; press Apply changes to apply",
+            229 => "Refills ammo for the weapons you already own",
+            217 => "Mission assault rifle loadout with full ammo",
+            218 => "Tactical SMG loadout with full ammo",
+            219 => "Pump shotgun breacher loadout with full ammo",
+            220 => "Sniper recon loadout with full ammo",
+            221 => "Heavy specialist loadout with full ammo",
+            222 => "Street criminal loadout with full ammo",
+            223 => "Apply any game loadout by name (e.g. lo_...) or 0xHEX hash",
+            224 => "Saves your current weapons and attached upgrades into weapon-kits.txt",
+            225 => "Equips a saved or custom kit from weapon-kits.txt (supports presets and attachments)",
             t @ TOGGLE.. => ["The clip never runs dry", "Never fall over", "Falls do not hurt", "Focus meter always full", "Explosions do not hurt you", "People walking around: Left / Right", "Moving cars: Left / Right; parked cars stay", "Nitrous never runs out", "Retired", "The police leave you alone", "Bullets explode", "The car you drive takes no damage", "Repairs the car you drive every second", "Keeps the car you drive spotless", "Everything moves in slow motion", "The clock stops", "Health comes back quickly", "Nobody reacts to you", "Hits, bumps and blasts do not knock you over", "Bullets do not hurt you", "Fire does not hurt you", "The tank of the car you drive stays full", "Clear sky, held", "Fly through anything: WASD, Space up, Ctrl down, Shift faster", "Weapons out where the game holsters them", "Retired: Reputation > Relationship status", "Keeps the suspect stars you have now", "Holds skip while a cutscene plays", "Presses Skip on the mission failed screen (offered from the third fail)", "First-person camera, on foot and in cars", "Cash on hand has no $20,000 cap", "Your speed in km/h and mph while you drive (menu closed)", "Sprint up to half again as fast", "You turn half see-through", "Drivers around you drive fast and hard", "Fly the camera: mouse turns, WASD, Space up, Ctrl down, Shift faster", "No HUD on screen", "Bullets set people on fire (the game's own cheat)", "Your punches and kicks send people flying", "Real flight: WASD along the camera, Space up, Ctrl down, Shift faster; no key hovers", "People within 40 m arm up and fight each other; off calms them", "Story characters around you can be killed (missions may break); off protects them again"].get(t - TOGGLE).copied().unwrap_or(""),
             2 => "Pick any vehicle by name",
             10 => "Sit in the vehicle you spawned last",
@@ -1653,7 +1853,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             57 => "Next outfit: the last spawned person (10 m), else whoever is within 3 m",
             58 => "One piece off: the last spawned (10 m), else whoever is within 3 m",
             59 => "Puts back what came off (same person rule)",
-            60 => "All your clothes off, or all back on",
+            60 => "Remove your full outfit and keep it for restoration",
             61 => "All clothes off the bodyguards (also new ones), or back on",
             48 => "Sends the bodyguards away",
             49 => "A full set of guns, ammo full",
@@ -1665,17 +1865,17 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             31 => "Hour of the day, 00:00 to 23:00: Left / Right",
             29 => "Full health",
             13 => "Tops your wallet up to $20,000, or adds $1,000,000 with No wallet limit on",
-            35 => "Tops the bank account up to the game's $400,000 limit",
+            35 => "Fills the unlocked checking deposit boxes",
             85 => "Cash on hand of the two character slots, then the shared bank (Enter reads again)",
             86 => "Removes every dollar in the bank account; press twice",
             87 => "As many stars as the game allows right now",
             88 => "The closest person (10 m) again, same model and outfit, 3 m in front of you",
-            91 => "Stops worldsmith and unloads it from the game; press twice",
+            91 => "Stops Tekila Trainer and unloads it from the game; press twice",
             92 => "Enter: the next F-key for opening and closing the menu (saved)",
             94 => "Body fat level of the character you play: Left / Right, then Apply",
             95 => "Muscle level of the character you play: Left / Right, then Apply",
             96 => "The game's 17 body types (each sets its weight and muscle): Left / Right, then Apply",
-            97 => "Dresses the body now, as waking up does (in a mission: once it lets go)",
+            97 => "Applies body shape and training levels (strength, cardio, focus) now",
             93 => "Enter: the next F-key for doing what a prompt offers (saved)",
             99 => "Left / Right: buttons held together flip first person (saved); each still does its own thing in the game",
             98 => "Menu language: Left / Right (saved). Translations are made by players: see the project page",
@@ -1838,16 +2038,60 @@ fn draw_banner(px: &mut [u32], w: i32, under: u32) -> bool {
     true
 }
 
-const CYAN: u32 = 0x40eeff;
-const MAGENTA: u32 = 0xff20d9;
-const HOT_PINK: u32 = 0xff2c76;
-const ORANGE: u32 = 0xff7406;
-const BAR: u32 = 0x150a1f;
-const ROW: u32 = 0x0c0612;
-const PANEL: u32 = 0x1a0f26;
-const DIM: u32 = 0xa898bc;
+const CYAN: u32 = 0x2df0ff;
+const MAGENTA: u32 = 0xff2e97;
+const HOT_PINK: u32 = 0xff3d7f;
+const ORANGE: u32 = 0xff8a2b;
+const BAR: u32 = 0x0d0b1a;
+const ROW: u32 = 0x080712;
+const PANEL: u32 = 0x141024;
+const DIM: u32 = 0x9ea3c4;
+
+#[derive(Clone, Copy)]
+struct Theme {
+    cyan: u32,
+    magenta: u32,
+    orange: u32,
+    bar: u32,
+    row: u32,
+    panel: u32,
+    dim: u32,
+}
+
+const DEFAULT_THEME: Theme = Theme { cyan: CYAN, magenta: MAGENTA, orange: ORANGE, bar: BAR, row: ROW, panel: PANEL, dim: DIM };
+static THEME: Mutex<Theme> = Mutex::new(DEFAULT_THEME);
+
+fn reload_theme() -> String {
+    let Some(text) = crate::log::beside("theme.ini").and_then(|p| std::fs::read_to_string(p).ok()) else {
+        *THEME.lock().unwrap() = DEFAULT_THEME;
+        return tr("Default theme restored").into();
+    };
+    let mut next = DEFAULT_THEME;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let field = match key.trim().to_ascii_lowercase().as_str() {
+            "cyan" => &mut next.cyan,
+            "magenta" => &mut next.magenta,
+            "orange" => &mut next.orange,
+            "bar" => &mut next.bar,
+            "row" => &mut next.row,
+            "panel" => &mut next.panel,
+            "dim" => &mut next.dim,
+            _ => continue,
+        };
+        let value = value.trim().trim_start_matches('#');
+        let Ok(color) = u32::from_str_radix(value, 16) else { return tr("Invalid theme color").into() };
+        if value.len() != 6 {
+            return tr("Invalid theme color").into();
+        }
+        *field = color;
+    }
+    *THEME.lock().unwrap() = next;
+    tr("Theme loaded").into()
+}
 
 fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
+    let theme = *THEME.lock().unwrap();
     unsafe {
         let (title, lines, sel, total, first, win, status, hint, foot_keys) = {
             let m = MENU.lock().unwrap();
@@ -1864,7 +2108,22 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     (is_sel, l, t, glow(r))
                 }
             };
-            if let Some(s) = &m.search {
+            if let Some(s) = &m.search && let Some(command) = s.command {
+                let hint = match command {
+                    200 => tr("Enter X Y Z separated by spaces, then press Enter"),
+                    201 => tr("Enter the slot number followed by its name"),
+                    204 => tr("Enter a location ID, name, district, region, or category"),
+                    207 => tr("Enter the exact weapon name"),
+                    208 | 209 => tr("Enter a name for the weapon set"),
+                    211 => tr("Enter NPC number and freeze, unfreeze, flee, or attack"),
+                    212 => tr("Enter a scenario name or hash, optionally prefixed by NPC number"),
+                    223 => tr("Enter a loadout name (e.g. lo_...) or 0xHEX hash"),
+                    224 => tr("Enter a name to save your current weapons and attachments"),
+                    225 => tr("Enter a kit name from weapon-kits.txt"),
+                    _ => tr("Enter the exact name shown in the vehicle catalog"),
+                };
+                (row_label(&m, &Row::Action(command)), vec![(false, s.text.clone(), Tail::Field(true), false)], 0, 1, 0, 1, m.status.clone(), hint, 0)
+            } else if let Some(s) = &m.search {
                 let win = ROWS - 1;
                 let first = s.sel.saturating_sub(win / 2).min(s.hits.len().saturating_sub(win));
                 let mut lines = vec![(false, s.text.clone(), Tail::Field(true), false)];
@@ -1889,7 +2148,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     _ if m.pick.is_some() => match m.pick.unwrap_or(0) % 3 { 0 => tr(ROOT[50]).to_string(), w => format!("{}: {}", tr("Criminal status"), ["Jason", "Lucia"][w - 1]) },
                     (Some(k), _) => std::iter::once(tr(ROOT[k as usize]).to_string()).chain(m.path.iter().map(|p| group_label(p))).collect::<Vec<_>>().join("  /  "),
                     (None, Some(k)) => chain(k).iter().map(|&j| tr(SECTIONS[j].0)).collect::<Vec<_>>().join("  /  "),
-                    _ => tr("Main menu").to_string(),
+                    _ => "Tekila Trainer".to_string(),
                 };
                 let hint = m.rows.get(sel).map_or("", |r| help(&m, r));
                 let keys = if matches!(m.rows.get(sel), Some(&Row::Action(i)) if m.at.is_none() && slider(i).is_some()) { 2 } else { 1 };
@@ -1906,8 +2165,8 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
 
         let k = (client_h as f32 / 1080.0).clamp(0.7, 2.5);
         let s = |v: i32| (v as f32 * k).round() as i32;
-        let pw = s(440);
-        let (head, bar, rh, foot, gap, toast_h) = (banner_height(pw).unwrap_or(s(96)), s(36), s(38), s(34), s(10), s(46));
+        let pw = s(446);
+        let (head, bar, rh, foot, gap, toast_h) = (banner_height(pw).unwrap_or(s(96)), s(38), s(38), s(34), s(10), s(46));
         let hint_h = if hint.is_empty() { 0 } else { s(34) };
         let rows_h = rh * (lines.len().max(1) as i32) + hint_h;
         let list_h = rows_h - hint_h;
@@ -1933,46 +2192,95 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
         let mut alpha: Vec<(RECT, u8)> = Vec::new();
         let rect = |l: i32, t: i32, r: i32, b: i32| RECT { left: l, top: t, right: r, bottom: b };
+        let mix_col = |c: u32, c2: u32, f: f32| -> u32 {
+            let f = f.clamp(0.0, 1.0);
+            let ch = |sh: u32| {
+                let (a, b) = ((c >> sh) & 0xff, (c2 >> sh) & 0xff);
+                ((a as f32 + (b as f32 - a as f32) * f).round() as u32 & 0xff) << sh
+            };
+            ch(16) | ch(8) | ch(0)
+        };
         let fill = |px: &mut [u32], r: &RECT, c: u32, c2: u32| {
             let span = (r.right - r.left).max(1) as f32;
             for x in r.left.max(0)..r.right.min(w) {
-                let f = (x - r.left) as f32 / span;
-                let mix = |sh: u32| {
-                    let (a, b) = ((c >> sh) & 0xff, (c2 >> sh) & 0xff);
-                    ((a as f32 + (b as f32 - a as f32) * f) as u32) << sh
-                };
-                let col = mix(16) | mix(8) | mix(0);
+                let col = mix_col(c, c2, (x - r.left) as f32 / span);
                 for y in r.top.max(0)..r.bottom.min(hh) {
                     px[(y * w + x) as usize] = col;
                 }
             }
         };
+        let fill3 = |px: &mut [u32], r: &RECT, c0: u32, c1: u32, c2: u32| {
+            let span = (r.right - r.left).max(1) as f32;
+            for x in r.left.max(0)..r.right.min(w) {
+                let f = (x - r.left) as f32 / span;
+                let col = if f < 0.5 { mix_col(c0, c1, f * 2.0) } else { mix_col(c1, c2, (f - 0.5) * 2.0) };
+                for y in r.top.max(0)..r.bottom.min(hh) {
+                    px[(y * w + x) as usize] = col;
+                }
+            }
+        };
+        let fill_round = |px: &mut [u32], r: &RECT, c0: u32, c1: u32, rad: i32| {
+            let span = (r.right - r.left).max(1) as f32;
+            let rad = rad.min((r.bottom - r.top) / 2).min((r.right - r.left) / 2).max(0);
+            for y in r.top.max(0)..r.bottom.min(hh) {
+                let dy = if y - r.top < rad {
+                    rad - (y - r.top)
+                } else if r.bottom - 1 - y < rad {
+                    rad - (r.bottom - 1 - y)
+                } else {
+                    0
+                };
+                let dx = if dy > 0 {
+                    (rad as f32 - ((rad * rad - dy * dy).max(0) as f32).sqrt()).round() as i32
+                } else {
+                    0
+                };
+                for x in (r.left + dx).max(0)..(r.right - dx).min(w) {
+                    px[(y * w + x) as usize] = mix_col(c0, c1, (x - r.left) as f32 / span);
+                }
+            }
+        };
 
         let rh_ = rect(0, 0, w, head);
-        let banner = draw_banner(px, w, BAR);
+        let banner = draw_banner(px, w, theme.bar);
         if !banner {
-            fill(px, &rh_, MAGENTA, ORANGE);
+            fill3(px, &rh_, theme.cyan, theme.magenta, theme.orange);
         }
         alpha.push((rh_, 255));
         let rb = rect(0, head, w, head + bar);
-        fill(px, &rb, BAR, BAR);
-        alpha.push((rb, 238));
+        fill(px, &rb, theme.bar, mix_col(theme.bar, theme.panel, 0.45));
+        alpha.push((rb, 242));
+        let top_accent = rect(0, head, w, head + s(2).max(1));
+        fill3(px, &top_accent, theme.cyan, theme.magenta, theme.orange);
+        alpha.push((top_accent, 255));
+        let title_mark = rect(s(12), head + s(11), s(15), head + bar - s(9));
+        fill(px, &title_mark, theme.cyan, theme.cyan);
+        alpha.push((title_mark, 255));
         let rr = rect(0, head + bar, w, head + bar + rows_h);
-        fill(px, &rr, ROW, ROW);
-        alpha.push((rr, 205));
+        fill(px, &rr, theme.row, theme.row);
+        alpha.push((rr, 214));
+        let row_alt = mix_col(theme.row, theme.panel, 0.34);
+        let scroll_w = if total > win { s(6) } else { 0 };
         for (i, (is_sel, _, tail, glow)) in lines.iter().enumerate() {
             let y = head + bar + rh * i as i32;
             let r = rect(0, y, w, y + rh);
             if matches!(tail, Tail::Field(_)) {
             } else if *is_sel {
-                fill(px, &r, MAGENTA, ORANGE);
-                alpha.push((r, 250));
+                let pr = rect(s(8), y + s(2), w - s(8) - scroll_w, y + rh - s(2));
+                fill_round(px, &pr, mix_col(theme.magenta, theme.bar, 0.08), mix_col(theme.orange, theme.magenta, 0.22), s(7));
+                alpha.push((pr, 248));
+                let led = rect(s(8), y + s(7), s(11), y + rh - s(7));
+                fill(px, &led, theme.cyan, theme.cyan);
+                alpha.push((led, 255));
             } else if *glow {
-                fill(px, &r, 0x7a0f3a, 0x7a0f3a);
-                alpha.push((r, 225));
+                let pr = rect(s(8), y + s(2), w - s(8) - scroll_w, y + rh - s(2));
+                fill_round(px, &pr, 0x6b103c, 0x4b0d2f, s(7));
+                alpha.push((pr, 228));
+            } else if i % 2 == 1 {
+                fill(px, &r, row_alt, row_alt);
             }
             if let Tail::Slider(_, at, n) = tail {
-                let right = w - s(20) - if total > win { s(4) } else { 0 };
+                let right = w - s(20) - scroll_w;
                 let bx = right - s(SLIDER_VALUE) - s(8) - s(SLIDER_BAR);
                 let step = s(SLIDER_BAR) as f32 / *n as f32;
                 for j in 0..*n {
@@ -1982,9 +2290,9 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     let hgt = if cur { s(14) } else { s(6) };
                     let c = match (cur, *is_sel) {
                         (true, true) => 0xffffff,
-                        (true, false) => CYAN,
+                        (true, false) => theme.cyan,
                         (false, true) => 0x8a2a5e,
-                        (false, false) => 0x3a2a4c,
+                        (false, false) => 0x322b4d,
                     };
                     let nr = rect(x0, y + (rh - hgt) / 2, x1, y + (rh + hgt) / 2);
                     fill(px, &nr, c, c);
@@ -1993,44 +2301,62 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             }
         }
         if total > win {
-            let track = rect(w - s(4), head + bar, w, head + bar + list_h);
-            let th = (list_h as usize * win / total).max(s(16) as usize) as i32;
-            let ty = head + bar + ((list_h - th) as usize * first / (total - win).max(1)) as i32;
-            fill(px, &track, 0x2c2038, 0x2c2038);
-            let thumb = rect(w - s(4), ty, w, ty + th);
-            fill(px, &thumb, CYAN, CYAN);
-            alpha.push((track, 240));
+            let track = rect(w - s(5), head + bar + s(4), w - s(2), head + bar + list_h - s(4));
+            let track_h = (track.bottom - track.top).max(1);
+            let th = (track_h as usize * win / total).max(s(18) as usize) as i32;
+            let ty = track.top + ((track_h - th) as usize * first / (total - win).max(1)) as i32;
+            fill(px, &track, 0x241d3d, 0x241d3d);
+            let thumb = rect(w - s(5), ty, w - s(2), ty + th);
+            fill(px, &thumb, theme.cyan, theme.cyan);
+            alpha.push((track, 235));
             alpha.push((thumb, 255));
         }
         if hint_h > 0 {
             let rhint = rect(0, head + bar + list_h, w, head + bar + rows_h);
-            fill(px, &rhint, PANEL, PANEL);
-            alpha.push((rhint, 238));
+            fill(px, &rhint, theme.panel, theme.panel);
+            alpha.push((rhint, 240));
+            let hsep = rect(0, head + bar + list_h, w, head + bar + list_h + 1);
+            fill(px, &hsep, 0x2a2346, 0x2a2346);
+            alpha.push((hsep, 245));
         }
         let rf = rect(0, head + bar + rows_h, w, panel_h);
-        fill(px, &rf, BAR, BAR);
-        alpha.push((rf, 238));
-        let accent = rect(0, head + bar + rows_h, w, head + bar + rows_h + s(2));
-        fill(px, &accent, MAGENTA, ORANGE);
+        fill(px, &rf, theme.bar, theme.bar);
+        alpha.push((rf, 244));
+        let accent = rect(0, head + bar + rows_h, w, head + bar + rows_h + s(2).max(1));
+        fill3(px, &accent, theme.cyan, theme.magenta, theme.orange);
         alpha.push((accent, 255));
+        let border_col = 0x2e254d;
+        for x in 0..w {
+            px[((panel_h - 1) * w + x) as usize] = border_col;
+        }
+        for y in head..panel_h {
+            px[(y * w) as usize] = border_col;
+            px[(y * w + w - 1) as usize] = border_col;
+        }
         if let Some(_) = &toast {
             let rt = rect(0, panel_h + gap, w, hh);
-            fill(px, &rt, PANEL, PANEL);
-            alpha.push((rt, 232));
-            let st = rect(0, panel_h + gap, s(5), hh);
-            fill(px, &st, MAGENTA, ORANGE);
+            fill(px, &rt, theme.panel, theme.panel);
+            alpha.push((rt, 238));
+            let st = rect(0, panel_h + gap, s(4), hh);
+            fill(px, &st, theme.cyan, theme.magenta);
             alpha.push((st, 255));
+            for x in s(4)..w {
+                px[((panel_h + gap) * w + x) as usize] = border_col;
+                px[((hh - 1) * w + x) as usize] = border_col;
+            }
+            for y in (panel_h + gap)..hh {
+                px[(y * w + w - 1) as usize] = border_col;
+            }
         }
 
         let bgr = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
         let font = |size: i32, weight: i32, italic: bool, face: &'static str| { let face = if face == "Segoe UI" { crate::lang::font(face) } else { face }; CreateFontW(-s(size), 0, 0, 0, weight, italic as u32, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(face).as_ptr()) };
-        let f_title = font(46, 900, true, "Segoe UI Black");
+        let f_title = font(42, 900, true, "Segoe UI Black");
         let f_bar = font(15, 700, false, "Segoe UI");
         let f_row = font(19, 600, false, "Segoe UI");
         let f_small = font(13, 700, false, "Segoe UI");
         let f_foot = font(14, 500, false, "Segoe UI");
         let f_arrow = font(28, 600, false, "Segoe UI");
-        let f_credit = font(15, 700, false, "Segoe UI");
         SetBkMode(dc, TRANSPARENT as i32);
         let text = |s_: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
             let t = wide(s_);
@@ -2038,28 +2364,43 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             SetTextColor(dc, bgr(col));
             DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, fmt | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
         };
-        let pad = s(20);
+        let pad = s(22);
         if !banner {
-            text("WORLDSMITH", rect(s(2), s(3), w + s(2), head + s(3)), 0x6a1040, f_title, DT_CENTER);
-            text("WORLDSMITH", rect(0, 0, w, head), 0xffffff, f_title, DT_CENTER);
-        } else {
-            text("art by Cavs", rect(0, head - s(19), w - s(5), head), 0x3a0a2a, f_credit, DT_RIGHT);
-            text("art by Cavs", rect(0, head - s(20), w - s(6), head - s(1)), 0xffffff, f_credit, DT_RIGHT);
+            text("TEKILA TRAINER", rect(s(2), s(3), w + s(2), head + s(3)), 0x1a0826, f_title, DT_CENTER);
+            text("TEKILA TRAINER", rect(0, 0, w, head), 0xffffff, f_title, DT_CENTER);
         }
-        text(&title.to_uppercase(), rect(pad, head, w - pad - s(70), head + bar), CYAN, f_bar, DT_LEFT);
-        text(&format!("{} / {}", (sel + 1).min(total), total), rect(pad, head, w - pad, head + bar), DIM, f_bar, DT_RIGHT);
+        text(&title.to_uppercase(), rect(pad + s(2), head + s(2), w - pad - s(76), head + bar), theme.cyan, f_bar, DT_LEFT);
+        {
+            let (bw, bh) = (s(66), s(22));
+            let (bl, bt) = (w - pad - bw, head + s(2) + (bar - s(2) - bh) / 2);
+            let br = CreateSolidBrush(bgr(0x1a1533));
+            let pen = CreatePen(PS_SOLID, 1, bgr(0x3a2f63));
+            let (ob, op) = (SelectObject(dc, br), SelectObject(dc, pen));
+            RoundRect(dc, bl, bt, bl + bw, bt + bh, bh, bh);
+            SelectObject(dc, ob);
+            SelectObject(dc, op);
+            DeleteObject(br);
+            DeleteObject(pen);
+            text(&format!("{} / {}", (sel + 1).min(total), total), rect(bl, bt, bl + bw, bt + bh), theme.dim, f_small, DT_CENTER);
+        }
         for (i, (is_sel, l, tail, glow)) in lines.iter().enumerate() {
             let y = head + bar + rh * i as i32;
-            let (fg, dim) = if *is_sel { (0xffffff, 0xffe6f4) } else if *glow { (0xffffff, 0xffc0d8) } else { (0xf0eaf4, DIM) };
-            let right = w - pad - if total > win { s(4) } else { 0 };
+            let (fg, dim) = if *is_sel { (0xffffff, 0xffe8f6) } else if *glow { (0xffffff, 0xffc4dc) } else { (0xf2f0fa, theme.dim) };
+            let right = w - pad - scroll_w;
             let mut label_end = right;
             match tail {
                 Tail::Toggle(on) => {
-                    let (pw_, ph) = (s(50), s(22));
+                    let (pw_, ph) = (s(52), s(22));
                     let (l, t) = (right - pw_, y + (rh - ph) / 2);
-                    let (c, tc) = if *on { (CYAN, 0x08202a) } else if *is_sel { (0xf6e6f2, 0x6a1a4a) } else { (0x30223e, DIM) };
+                    let (c, bc, tc) = if *on {
+                        (theme.cyan, theme.cyan, 0x061924)
+                    } else if *is_sel {
+                        (0x2a1438, 0xffb3dc, 0xffeef8)
+                    } else {
+                        (0x1a1530, 0x3b3161, theme.dim)
+                    };
                     let br = CreateSolidBrush(bgr(c));
-                    let pen = CreatePen(PS_NULL, 0, 0);
+                    let pen = CreatePen(PS_SOLID, 1, bgr(bc));
                     let (ob, op) = (SelectObject(dc, br), SelectObject(dc, pen));
                     RoundRect(dc, l, t, l + pw_, t + ph, ph, ph);
                     SelectObject(dc, ob);
@@ -2070,7 +2411,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     label_end = l - s(10);
                 }
                 Tail::More(n) => {
-                    text("\u{203a}", rect(right - s(16), y - s(2), right, y + rh - s(2)), fg, f_arrow, DT_RIGHT);
+                    text("\u{203a}", rect(right - s(16), y - s(2), right, y + rh - s(2)), if *is_sel { 0xffffff } else { theme.cyan }, f_arrow, DT_RIGHT);
                     if let Some(n) = n {
                         text(&n.to_string(), rect(right - s(90), y, right - s(22), y + rh), dim, f_small, DT_RIGHT);
                     }
@@ -2078,13 +2419,13 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                 }
                 Tail::Field(typing) => {
                     let active = *typing || *is_sel;
-                    let (bl, bt, br_, bb) = (s(10), y + s(4), w - s(10) - if total > win { s(4) } else { 0 }, y + rh - s(4));
-                    let brush = CreateSolidBrush(bgr(if active { 0x261836 } else { PANEL }));
-                    let pen = CreatePen(PS_SOLID, if active { s(2) } else { 1 }, bgr(if active { MAGENTA } else { 0x5a4670 }));
+                    let (bl, bt, br_, bb) = (s(10), y + s(4), w - s(10) - scroll_w, y + rh - s(4));
+                    let brush = CreateSolidBrush(bgr(if active { 0x1b1433 } else { 0x100d21 }));
+                    let pen = CreatePen(PS_SOLID, if active { s(2) } else { 1 }, bgr(if *typing { theme.cyan } else if active { theme.magenta } else { 0x392f5e }));
                     let (ob, op) = (SelectObject(dc, brush), SelectObject(dc, pen));
                     RoundRect(dc, bl, bt, br_, bb, bb - bt, bb - bt);
                     let (cx, cy, rr) = (bl + s(20), y + rh / 2 - s(2), s(6));
-                    let ring = CreatePen(PS_SOLID, s(2), bgr(if active { 0xffffff } else { DIM }));
+                    let ring = CreatePen(PS_SOLID, s(2), bgr(if active { theme.cyan } else { theme.dim }));
                     SelectObject(dc, ring);
                     SelectObject(dc, GetStockObject(NULL_BRUSH));
                     Ellipse(dc, cx - rr, cy - rr, cx + rr, cy + rr);
@@ -2099,8 +2440,8 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     if *typing {
                         text(&format!("{l}|"), rect(tx, y, br_ - s(12), y + rh), 0xffffff, f_row, DT_LEFT);
                     } else {
-                        text(tr("type to find anything, e.g. wanted"), rect(tx, y, br_ - s(56), y + rh), DIM, f_foot, DT_LEFT);
-                        text("Tab", rect(br_ - s(52), y, br_ - s(14), y + rh), if active { CYAN } else { DIM }, f_small, DT_RIGHT);
+                        text(tr("type to find anything, e.g. wanted"), rect(tx, y, br_ - s(56), y + rh), theme.dim, f_foot, DT_LEFT);
+                        text("Tab", rect(br_ - s(52), y, br_ - s(14), y + rh), if active { theme.cyan } else { theme.dim }, f_small, DT_RIGHT);
                     }
                     continue;
                 }
@@ -2109,7 +2450,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     if *is_sel {
                         text(&format!("\u{2039} {v} \u{203a}"), vr, 0xffffff, f_small, DT_RIGHT);
                     } else {
-                        text(v, vr, CYAN, f_small, DT_RIGHT);
+                        text(v, vr, theme.cyan, f_small, DT_RIGHT);
                     }
                     label_end = right - s(SLIDER_VALUE) - s(16) - s(SLIDER_BAR);
                 }
@@ -2118,7 +2459,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             text(l, rect(pad, y, label_end, y + rh), fg, f_row, DT_LEFT);
         }
         if hint_h > 0 {
-            text(hint, rect(pad, head + bar + list_h, w - pad, head + bar + rows_h), 0xc4b8d4, f_foot, DT_LEFT);
+            text(hint, rect(pad, head + bar + list_h, w - pad, head + bar + rows_h), 0xc5c0df, f_foot, DT_LEFT);
         }
         let close = key_name(KEY_OPEN.load(Ordering::Relaxed));
         let keys = match foot_keys {
@@ -2127,12 +2468,12 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             1 => format!("\u{2191}\u{2193} {}   \u{2192} {}   \u{2190} {}   Tab {}   {close} {}", tr("Move"), tr("Select"), tr("Back"), tr("Search"), tr("Close")),
             _ => format!("{}   \u{2191}\u{2193} {}   Enter {}   Esc {}", tr("Type to search"), tr("Move"), tr("Run"), tr("Cancel")),
         };
-        text(&keys, rect(0, head + bar + rows_h + s(2), w, panel_h), DIM, f_foot, DT_CENTER);
+        text(&keys, rect(0, head + bar + rows_h + s(2), w, panel_h), theme.dim, f_foot, DT_CENTER);
         if let Some(t) = &toast {
-            text(t, rect(pad, panel_h + gap, w - pad, hh), 0xf0f0f4, f_row, DT_LEFT);
+            text(t, rect(pad, panel_h + gap, w - pad, hh), 0xf4f4fa, f_row, DT_LEFT);
         }
         GdiFlush();
-        for f in [f_title, f_bar, f_row, f_small, f_foot, f_arrow, f_credit] {
+        for f in [f_title, f_bar, f_row, f_small, f_foot, f_arrow] {
             DeleteObject(f);
         }
 
@@ -2314,29 +2655,65 @@ fn dial(w: i32) -> std::sync::Arc<Dial> {
     d
 }
 
+fn speed_unit(cycle: bool) -> (&'static str, f32) {
+    static UNIT: AtomicUsize = AtomicUsize::new(0);
+    let unit = if cycle { UNIT.fetch_add(1, Ordering::Relaxed).wrapping_add(1) } else { UNIT.load(Ordering::Relaxed) };
+    [("km/h", 1.0), ("mph", 1.0 / 1.609344), ("m/s", 1.0 / 3.6)][unit % 3]
+}
+
 fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u32>)> {
+    static PEAK_KMH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let speed_kmh = speed.round() as u32;
+    let peak = PEAK_KMH.fetch_max(speed_kmh, Ordering::Relaxed).max(speed_kmh);
     static NEEDLE: Mutex<f32> = Mutex::new(0.0);
     let shown = {
         let mut n = NEEDLE.lock().unwrap();
         *n += (speed.clamp(0.0, top) - *n) * 0.3;
         *n
     };
+    let cl = crate::toggles::cluster();
+    static FUEL_SHOWN: Mutex<f32> = Mutex::new(1.0);
+    let fuel_shown = cl.fuel.map(|f| {
+        let mut s_f = FUEL_SHOWN.lock().unwrap();
+        if (*s_f - f).abs() > 0.35 {
+            *s_f = f;
+        } else {
+            *s_f += (f - *s_f) * 0.25;
+        }
+        s_f.clamp(0.0, 1.0)
+    });
+    let blink = (unsafe { GetTickCount64() } / 380) % 2 == 0;
+    let pt = crate::lang::code().starts_with("pt");
+
     let k = (client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
-    let w = s(230.0).round() as i32;
-    let d = dial(w);
-    let (cx, cy, r0) = (w as f32 / 2.0, w as f32 / 2.0, d.r0);
+    let w = s(272.0).round() as i32;
+    let top_h = s(36.0).round() as i32;
+    let dial_d = s(206.0).round() as i32;
+    let dial_x = (w - dial_d) / 2;
+    let dial_y = top_h + s(3.0).round() as i32;
+    let bot_y = dial_y + dial_d + s(3.0).round() as i32;
+    let bot_h = s(48.0).round() as i32;
+    let total_h = bot_y + bot_h + s(4.0).round() as i32;
+
+    let d = dial(dial_d);
+    let (cx, cy, r0) = (dial_x as f32 + dial_d as f32 / 2.0, dial_y as f32 + dial_d as f32 / 2.0, d.r0);
     let step = if top <= 260.0 { 20.0 } else { 40.0 };
     let ang = |f: f32| (225.0 - 270.0 * f).to_radians();
     let at = |f: f32, r: f32| (cx + r * ang(f).cos(), cy - r * ang(f).sin());
-    let mut cover = vec![0u32; (w * w) as usize];
+
+    let mut cover = vec![0u32; (w * total_h) as usize];
+    let pad_x = s(14.0);
+    let split_x = pad_x + (w as f32 - pad_x * 2.0) * 0.62;
+    let eng_pct = (cl.engine_health / 10.0).clamp(0.0, 100.0).round() as u32;
+
     unsafe {
         let screen = GetDC(std::ptr::null_mut());
         let dc = CreateCompatibleDC(screen);
         let mut bi: BITMAPINFO = std::mem::zeroed();
         bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
         bi.bmiHeader.biWidth = w;
-        bi.bmiHeader.biHeight = -w;
+        bi.bmiHeader.biHeight = -total_h;
         bi.bmiHeader.biPlanes = 1;
         bi.bmiHeader.biBitCount = 32;
         let mut bits = std::ptr::null_mut();
@@ -2350,97 +2727,654 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, 0x00ff_ffff);
         let font = |size: f32, weight: i32| CreateFontW(-(s(size).round() as i32), 0, 0, 0, weight, 0, 0, 0, 0, 0, 0, ANTIALIASED_QUALITY as u32, 0, wide("Segoe UI").as_ptr());
-        let (big, small) = (font(46.0, 800), font(13.0, 600));
+        let (big, small, tiny) = (font(42.0, 800), font(12.0, 600), font(10.5, 700));
         let put = |t: &str, x: f32, y: f32, f: HFONT| {
             let t = wide(t);
             SelectObject(dc, f);
-            let mut r = RECT { left: (x - s(60.0)) as i32, top: (y - s(30.0)) as i32, right: (x + s(60.0)) as i32, bottom: (y + s(30.0)) as i32 };
+            let mut r = RECT { left: (x - s(60.0)) as i32, top: (y - s(26.0)) as i32, right: (x + s(60.0)) as i32, bottom: (y + s(26.0)) as i32 };
             DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
         };
         let mut v = 0.0;
         while v <= top + 0.1 {
             let (x, y) = at(v / top, r0 * 0.62);
-            put(&format!("{v:.0}"), x, y, small);
+            put(&format!("{:.0}", v * speed_unit(false).1), x, y, small);
             v += step * if top >= 320.0 { 2.0 } else { 1.0 };
         }
-        put(&format!("{speed:.0}"), cx, cy + r0 * 0.30, big);
-        put("km/h", cx, cy + r0 * 0.56, small);
-        put(&format!("{:.0} mph", speed / 1.609), cx, cy + r0 * 0.74, small);
+        let (unit, ratio) = speed_unit(false);
+        put(&format!("{:.0}", speed * ratio), cx, cy + r0 * 0.30, big);
+        if !cl.engine_on {
+            put(if pt { "MOTOR OFF" } else { "ENG OFF" }, cx, cy - r0 * 0.32, tiny);
+        } else {
+            put(&format!("{} {:.0}", tr("Peak"), peak as f32 * ratio), cx, cy - r0 * 0.33, small);
+        }
+        put(unit, cx, cy + r0 * 0.57, small);
+
+        // Bottom integrated telemetry text: Fuel (left) + Engine health (right)
+        SelectObject(dc, tiny);
+        let fuel_lbl = wide(if pt { "COMB." } else { "FUEL" });
+        let mut rl = RECT {
+            left: (pad_x + s(15.0)) as i32,
+            top: bot_y + s(5.0).round() as i32,
+            right: (split_x - s(48.0)) as i32,
+            bottom: bot_y + s(21.0).round() as i32,
+        };
+        DrawTextW(dc, fuel_lbl.as_ptr(), (fuel_lbl.len() - 1) as i32, &mut rl, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+
+        let fuel_pct_s = match fuel_shown {
+            Some(frac) if cl.infinite_fuel => format!("INF {}%", (frac * 100.0).round() as u32),
+            Some(frac) => format!("{}%", (frac * 100.0).round() as u32),
+            None => "N/A".into(),
+        };
+        let fp_w = wide(&fuel_pct_s);
+        let mut rfp = RECT {
+            left: (pad_x + s(56.0)) as i32,
+            top: bot_y + s(5.0).round() as i32,
+            right: (split_x - s(8.0)) as i32,
+            bottom: bot_y + s(21.0).round() as i32,
+        };
+        DrawTextW(dc, fp_w.as_ptr(), (fp_w.len() - 1) as i32, &mut rfp, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+
+        let eng_lbl = wide(if pt { "MOTOR" } else { "ENG" });
+        let mut rel = RECT {
+            left: (split_x + s(6.0)) as i32,
+            top: bot_y + s(5.0).round() as i32,
+            right: (w as f32 - pad_x - s(34.0)) as i32,
+            bottom: bot_y + s(21.0).round() as i32,
+        };
+        DrawTextW(dc, eng_lbl.as_ptr(), (eng_lbl.len() - 1) as i32, &mut rel, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+
+        let eng_pct_w = wide(&format!("{eng_pct}%"));
+        let mut rep = RECT {
+            left: (split_x + s(32.0)) as i32,
+            top: bot_y + s(5.0).round() as i32,
+            right: (w as f32 - pad_x) as i32,
+            bottom: bot_y + s(21.0).round() as i32,
+        };
+        DrawTextW(dc, eng_pct_w.as_ptr(), (eng_pct_w.len() - 1) as i32, &mut rep, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+
         GdiFlush();
         let n = cover.len();
         cover.copy_from_slice(std::slice::from_raw_parts(bits as *const u32, n));
         SelectObject(dc, old);
         DeleteObject(big);
         DeleteObject(small);
+        DeleteObject(tiny);
         DeleteObject(bmp);
         DeleteDC(dc);
         ReleaseDC(std::ptr::null_mut(), screen);
     }
+
+    let sdf_rrect = |px_f: f32, py_f: f32, l: f32, t: f32, r: f32, b: f32, rr: f32| -> f32 {
+        let cx_r = (l + r) * 0.5;
+        let cy_r = (t + b) * 0.5;
+        let hw = ((r - l) * 0.5 - rr).max(0.0);
+        let hh = ((b - t) * 0.5 - rr).max(0.0);
+        let qx = (px_f - cx_r).abs() - hw;
+        let qy = (py_f - cy_r).abs() - hh;
+        qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rr
+    };
+    let lerp_col = |c0: u32, c1: u32, t: f32| -> u32 {
+        let t = t.clamp(0.0, 1.0);
+        let ch = |sh: u32| ((((c0 >> sh) & 0xff) as f32 * (1.0 - t) + ((c1 >> sh) & 0xff) as f32 * t) as u32) << sh;
+        ch(16) | ch(8) | ch(0)
+    };
+    let seg_d = |px_f: f32, py_f: f32, ax: f32, ay: f32, bx: f32, by: f32| -> f32 {
+        let (dx, dy) = (bx - ax, by - ay);
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 < 1e-5 { 0.0 } else { (((px_f - ax) * dx + (py_f - ay) * dy) / l2).clamp(0.0, 1.0) };
+        (px_f - (ax + dx * t)).hypot(py_f - (ay + dy * t))
+    };
+
+    // Determine live telltale lamp colors
+    let lamp_off: u32 = 0x2d244a;
+    let left_col = if cl.ind_left && blink { 0x00ff88 } else { lamp_off };
+    let right_col = if cl.ind_right && blink { 0x00ff88 } else { lamp_off };
+    let left_lit = cl.ind_left && blink;
+    let right_lit = cl.ind_right && blink;
+
+    let eng_crit = cl.engine_health < 350.0 || cl.tank_health < 650.0;
+    let eng_warn = cl.engine_health < 650.0 || !cl.engine_on;
+    let (eng_lamp_col, eng_lamp_lit) = if eng_crit {
+        if blink { (0xff2455, true) } else { (0x4a1628, false) }
+    } else if eng_warn {
+        (0xffb020, true)
+    } else {
+        (lamp_off, false)
+    };
+    let (haz_col, haz_lit) = if cl.hazards && blink { (0xff2455, true) } else { (lamp_off, false) };
+    let (door_col, door_lit) = if cl.door_open { (0xff9f1c, true) } else { (lamp_off, false) };
+    let (light_col, light_lit) = if cl.high_beam {
+        (0x38b6ff, true)
+    } else if cl.lights_on {
+        (0x00e676, true)
+    } else {
+        (lamp_off, false)
+    };
+
+    // Bottom bar colors
+    let fuel_frac = fuel_shown.unwrap_or(0.0);
+    let fuel_low = fuel_shown.is_some() && !cl.infinite_fuel && fuel_frac <= 0.20;
+    let (f_c0, f_c1, f_txt_col): (u32, u32, u32) = if fuel_shown.is_none() {
+        (0x4a4068, 0x605485, DIM)
+    } else if fuel_frac > 0.50 || cl.infinite_fuel {
+        (0x00e5ff, 0x2ee6a6, 0x00e5ff)
+    } else if fuel_frac > 0.20 {
+        (0xff7b3b, 0xffbe42, 0xffbe42)
+    } else if blink {
+        (0xff1e56, 0xff5c8a, 0xff3b6b)
+    } else {
+        (0x99183a, 0xcc2952, 0xff6b8b)
+    };
+
+    let eng_frac = (cl.engine_health / 1000.0).clamp(0.0, 1.0);
+    let (e_c0, e_c1, e_txt_col): (u32, u32, u32) = if cl.engine_health >= 650.0 {
+        (0x00e5ff, 0x00e676, 0x2ee6a6)
+    } else if cl.engine_health >= 350.0 {
+        (0xff7b3b, 0xffb020, 0xffb020)
+    } else if blink {
+        (0xff1e56, 0xff4d6d, 0xff3b6b)
+    } else {
+        (0x99183a, 0xcc2952, 0xff6b8b)
+    };
+
     let needle = shown / top;
     let (nx, ny) = at(needle, r0 * 0.80);
     let (vx, vy) = (nx - cx, -(ny - cy));
     let len2 = vx * vx + vy * vy;
     let half = s(2.2) + 0.5;
-    // The needle runs from a little behind the centre to its tip. A pixel outside the box around
-    // those two points, widened by half the needle's width, is further than that from all of it.
     let (sx, sy) = ((cx - vx * 0.12).min(nx) - half, (cy + vy * 0.12).min(ny) - half);
     let (ex, ey) = ((cx - vx * 0.12).max(nx) + half, (cy + vy * 0.12).max(ny) + half);
     let (x0, x1) = ((sx.floor() as i32 - 1).max(0), (ex.ceil() as i32 + 1).min(w - 1));
-    let (y0, y1) = ((sy.floor() as i32 - 1).max(0), (ey.ceil() as i32 + 1).min(w - 1));
-    let mut px = vec![0u32; (w * w) as usize];
-    for y in 0..w {
+    let (y0, y1) = ((sy.floor() as i32 - 1).max(0), (ey.ceil() as i32 + 1).min(total_h - 1));
+
+    let pod_rad = s(18.0);
+    let mut px = vec![0u32; (w * total_h) as usize];
+
+    for y in 0..total_h {
+        let py_f = y as f32 + 0.5;
         for x in 0..w {
-            let i = (y * w + x) as usize;
-            let r = d.r[i];
-            if r > r0 + 1.0 {
+            let px_f = x as f32 + 0.5;
+            let pod_d = sdf_rrect(px_f, py_f, 1.5, 1.5, w as f32 - 1.5, total_h as f32 - 1.5, pod_rad);
+            let pod_edge = (0.5 - pod_d).clamp(0.0, 1.0);
+            if pod_edge <= 0.0 {
                 continue;
             }
-            let (dx, dy) = (x as f32 + 0.5 - cx, cy - (y as f32 + 0.5));
-            let f = d.f[i];
-            let on_dial = f <= 1.0;
-            let edge = (r0 - r + 0.5).clamp(0.0, 1.0);
-            let (mut c, mut a) = (BAR, 0.82 * edge);
+            let (mut c, mut a) = (0x0b0718u32, 0.88 * pod_edge);
             let mut over = |col: u32, cov: f32| {
                 if cov > 0.0 {
+                    let cov = cov.clamp(0.0, 1.0);
                     let mix = |sh: u32| ((((c >> sh) & 0xff) as f32 * (1.0 - cov) + ((col >> sh) & 0xff) as f32 * cov) as u32) << sh;
                     c = mix(16) | mix(8) | mix(0);
                     a = a + (1.0 - a) * cov;
                 }
             };
-            let band = |lo: f32, hi: f32| ((r - lo + 0.5).min(hi - r + 0.5)).clamp(0.0, 1.0);
-            over(d.col[i], band(r0 - s(4.0), r0 - s(1.5)) * edge);
-            if on_dial {
-                over(if f <= needle { d.col[i] } else { 0x3a2a4a }, band(r0 * 0.83, r0 * 0.88));
-                let along = |stp: f32| {
-                    let t = f * top / stp;
-                    (t - t.round()).abs() * stp / top * 270f32.to_radians() * r
+
+            // Outer Vice Neon rim border (Cyan -> Hot Pink -> Coral Orange)
+            let b_cov = (1.0 - (pod_d + s(0.9)).abs() / s(1.3)).clamp(0.0, 1.0) * 0.78 * pod_edge;
+            if b_cov > 0.0 {
+                let u = (px_f / w as f32).clamp(0.0, 1.0);
+                let rim_col = if u < 0.5 {
+                    lerp_col(0x00e5ff, HOT_PINK, u * 2.0)
+                } else {
+                    lerp_col(HOT_PINK, ORANGE, (u - 0.5) * 2.0)
                 };
-                let tick = |stp: f32, inner: f32, half: f32| (half + 0.5 - along(stp)).clamp(0.0, 1.0) * band(r0 * inner, r0 * 0.88);
-                over(0xf4f0f0, tick(step, 0.74, s(1.4)));
-                over(DIM, tick(step / 2.0, 0.79, s(0.8)));
+                over(rim_col, b_cov);
             }
-            let tc = (cover[i] >> 8 & 0xff) as f32 / 255.0;
-            over(if dx.abs() < r0 * 0.38 && dy < -r0 * 0.05 { 0xffffff } else { DIM }, tc);
-            if (x0..=x1).contains(&x) && (y0..=y1).contains(&y) {
-                let t = ((dx * vx + dy * vy) / len2).clamp(-0.12, 1.0);
-                let d = (dx - vx * t).hypot(dy - vy * t);
-                over(HOT_PINK, (half - d).clamp(0.0, 1.0));
+
+            // Subtle header & footer glass dividers
+            if (py_f - top_h as f32).abs() < 0.8 && px_f > pad_x && px_f < w as f32 - pad_x {
+                over(0x2a2048, 0.7);
             }
-            over(ORANGE, (s(7.0) + 0.5 - r).clamp(0.0, 1.0));
+            if (py_f - bot_y as f32).abs() < 0.8 && px_f > pad_x && px_f < w as f32 - pad_x {
+                over(0x2a2048, 0.7);
+            }
+
+            // --- TOP TELLTALE INDICATOR BAR ---
+            if y < top_h {
+                let ty = top_h as f32 * 0.52;
+                // 1. Left turn arrow (x ~ 28)
+                let lx = s(28.0);
+                let l_stem = sdf_rrect(px_f, py_f, lx + s(1.0), ty - s(2.5), lx + s(10.0), ty + s(2.5), s(1.0));
+                let l_tri = {
+                    let dx = px_f - (lx - s(9.0));
+                    let dy = (py_f - ty).abs();
+                    if dx >= -0.5 && dx <= s(10.5) { (dy - dx * 0.72).max(-dx).max(dx - s(10.0)) } else { 99.0 }
+                };
+                let l_cov = (0.6 - l_stem.min(l_tri)).clamp(0.0, 1.0);
+                if left_lit {
+                    let glow = (1.0 - (px_f - lx).hypot(py_f - ty) / s(16.0)).clamp(0.0, 1.0);
+                    over(0x00ff88, glow * glow * 0.30);
+                }
+                over(left_col, l_cov);
+
+                // 2. Right turn arrow (x ~ w - 28)
+                let rx_ = w as f32 - s(28.0);
+                let r_stem = sdf_rrect(px_f, py_f, rx_ - s(10.0), ty - s(2.5), rx_ - s(1.0), ty + s(2.5), s(1.0));
+                let r_tri = {
+                    let dx = (rx_ + s(9.0)) - px_f;
+                    let dy = (py_f - ty).abs();
+                    if dx >= -0.5 && dx <= s(10.5) { (dy - dx * 0.72).max(-dx).max(dx - s(10.0)) } else { 99.0 }
+                };
+                let r_cov = (0.6 - r_stem.min(r_tri)).clamp(0.0, 1.0);
+                if right_lit {
+                    let glow = (1.0 - (px_f - rx_).hypot(py_f - ty) / s(16.0)).clamp(0.0, 1.0);
+                    over(0x00ff88, glow * glow * 0.30);
+                }
+                over(right_col, r_cov);
+
+                // 3. Check Engine icon (x ~ w * 0.30)
+                let ex_ = w as f32 * 0.30;
+                let e_body = sdf_rrect(px_f, py_f, ex_ - s(7.0), ty - s(4.5), ex_ + s(6.0), ty + s(5.5), s(1.8));
+                let e_top = sdf_rrect(px_f, py_f, ex_ - s(3.5), ty - s(7.2), ex_ + s(2.5), ty - s(4.0), s(0.8));
+                let e_nose = sdf_rrect(px_f, py_f, ex_ + s(5.5), ty - s(2.5), ex_ + s(9.2), ty + s(3.5), s(1.0));
+                let e_tail = sdf_rrect(px_f, py_f, ex_ - s(9.5), ty - s(2.0), ex_ - s(6.5), ty + s(3.0), s(0.8));
+                let e_cov = (0.6 - e_body.min(e_top).min(e_nose).min(e_tail)).clamp(0.0, 1.0);
+                if eng_lamp_lit {
+                    let glow = (1.0 - (px_f - ex_).hypot(py_f - ty) / s(14.0)).clamp(0.0, 1.0);
+                    over(eng_lamp_col, glow * glow * 0.32);
+                }
+                over(eng_lamp_col, e_cov);
+
+                // 4. Hazard warning triangle (x ~ w * 0.435)
+                let hx_ = w as f32 * 0.435;
+                let h_d = seg_d(px_f, py_f, hx_, ty - s(7.0), hx_ - s(8.0), ty + s(6.5))
+                    .min(seg_d(px_f, py_f, hx_, ty - s(7.0), hx_ + s(8.0), ty + s(6.5)))
+                    .min(seg_d(px_f, py_f, hx_ - s(8.0), ty + s(6.5), hx_ + s(8.0), ty + s(6.5)));
+                let h_bang = seg_d(px_f, py_f, hx_, ty - s(2.2), hx_, ty + s(2.0))
+                    .min((px_f - hx_).hypot(py_f - (ty + s(4.3))));
+                let h_cov = (s(1.3) - h_d).clamp(0.0, 1.0).max((s(1.1) - h_bang).clamp(0.0, 1.0));
+                if haz_lit {
+                    let glow = (1.0 - (px_f - hx_).hypot(py_f - ty) / s(14.0)).clamp(0.0, 1.0);
+                    over(haz_col, glow * glow * 0.34);
+                }
+                over(haz_col, h_cov);
+
+                // 5. Door Ajar icon (x ~ w * 0.565)
+                let dx_ = w as f32 * 0.565;
+                let car_d = sdf_rrect(px_f, py_f, dx_ - s(4.0), ty - s(6.5), dx_ + s(4.0), ty + s(6.5), s(2.5));
+                let car_stroke = (s(1.1) - car_d.abs()).clamp(0.0, 1.0);
+                let wing_l = (s(1.2) - seg_d(px_f, py_f, dx_ - s(4.0), ty - s(2.0), dx_ - s(9.0), ty + s(2.5))).clamp(0.0, 1.0);
+                let wing_r = (s(1.2) - seg_d(px_f, py_f, dx_ + s(4.0), ty - s(2.0), dx_ + s(9.0), ty + s(2.5))).clamp(0.0, 1.0);
+                let d_cov = car_stroke.max(wing_l).max(wing_r);
+                if door_lit {
+                    let glow = (1.0 - (px_f - dx_).hypot(py_f - ty) / s(14.0)).clamp(0.0, 1.0);
+                    over(door_col, glow * glow * 0.32);
+                }
+                over(door_col, d_cov);
+
+                // 6. Headlights / High-beam icon (x ~ w * 0.70)
+                let ltx = w as f32 * 0.70;
+                let lamp_d = ((px_f - (ltx + s(2.0))).hypot(py_f - ty) - s(5.2)).max((ltx + s(2.0)) - px_f - s(1.0));
+                let lamp_body = (0.6 - lamp_d).clamp(0.0, 1.0);
+                let ray_tilt = if cl.high_beam { 0.0 } else { s(2.4) };
+                let r1 = seg_d(px_f, py_f, ltx - s(2.5), ty - s(3.8), ltx - s(9.5), ty - s(3.8) + ray_tilt);
+                let r2 = seg_d(px_f, py_f, ltx - s(2.5), ty, ltx - s(9.5), ty + ray_tilt);
+                let r3 = seg_d(px_f, py_f, ltx - s(2.5), ty + s(3.8), ltx - s(9.5), ty + s(3.8) + ray_tilt);
+                let lt_cov = lamp_body.max((s(1.1) - r1.min(r2).min(r3)).clamp(0.0, 1.0));
+                if light_lit {
+                    let glow = (1.0 - (px_f - ltx).hypot(py_f - ty) / s(14.0)).clamp(0.0, 1.0);
+                    over(light_col, glow * glow * 0.32);
+                }
+                over(light_col, lt_cov);
+            }
+
+            // --- CENTER SPEEDOMETER DIAL ---
+            if y >= dial_y && y < dial_y + dial_d && x >= dial_x && x < dial_x + dial_d {
+                let di = ((y - dial_y) * dial_d + (x - dial_x)) as usize;
+                let r = d.r[di];
+                if r <= r0 + 1.0 {
+                    let (dx, dy) = (px_f - cx, cy - py_f);
+                    let f = d.f[di];
+                    let on_dial = f <= 1.0;
+                    let edge = (r0 - r + 0.5).clamp(0.0, 1.0);
+                    over(0x0d0920, 0.55 * edge);
+                    let band = |lo: f32, hi: f32| ((r - lo + 0.5).min(hi - r + 0.5)).clamp(0.0, 1.0);
+                    over(d.col[di], band(r0 - s(3.5), r0 - s(1.2)) * edge);
+                    if on_dial {
+                        over(if f <= needle { d.col[di] } else { 0x322548 }, band(r0 * 0.83, r0 * 0.88));
+                        let along = |stp: f32| {
+                            let t = f * top / stp;
+                            (t - t.round()).abs() * stp / top * 270f32.to_radians() * r
+                        };
+                        let tick = |stp: f32, inner: f32, half: f32| (half + 0.5 - along(stp)).clamp(0.0, 1.0) * band(r0 * inner, r0 * 0.88);
+                        over(0xf4f0f0, tick(step, 0.74, s(1.3)));
+                        over(DIM, tick(step / 2.0, 0.79, s(0.75)));
+                    }
+                    let tc = (cover[(y * w + x) as usize] >> 8 & 0xff) as f32 / 255.0;
+                    if tc > 0.0 {
+                        let col = if !cl.engine_on && dy > r0 * 0.15 && dx.abs() < r0 * 0.45 {
+                            0xffb020
+                        } else if dx.abs() < r0 * 0.40 && dy < -r0 * 0.05 {
+                            0xffffff
+                        } else {
+                            DIM
+                        };
+                        over(col, tc);
+                    }
+                    if (x0..=x1).contains(&x) && (y0..=y1).contains(&y) {
+                        let t = ((dx * vx + dy * vy) / len2).clamp(-0.12, 1.0);
+                        let dist = (dx - vx * t).hypot(dy - vy * t);
+                        over(HOT_PINK, (half - dist).clamp(0.0, 1.0));
+                    }
+                    over(ORANGE, (s(6.2) + 0.5 - r).clamp(0.0, 1.0));
+                }
+            }
+
+            // --- BOTTOM INTEGRATED FUEL & ENGINE DECK ---
+            if y >= bot_y {
+                // Mini fuel pump icon beside "COMB."
+                let fpx = pad_x + s(5.5);
+                let fpy = bot_y as f32 + s(13.0);
+                let pump_body = sdf_rrect(px_f, py_f, fpx - s(4.0), fpy - s(5.5), fpx + s(2.5), fpy + s(5.5), s(1.0));
+                let pump_hose = seg_d(px_f, py_f, fpx + s(2.8), fpy - s(2.0), fpx + s(5.8), fpy + s(2.5));
+                let pump_cov = (0.6 - pump_body).clamp(0.0, 1.0).max((s(1.0) - pump_hose).clamp(0.0, 1.0));
+                if pump_cov > 0.0 {
+                    let pcol = if fuel_low && blink { 0xff2455 } else { f_txt_col };
+                    over(pcol, pump_cov);
+                }
+
+                // Fuel bar track & fill
+                let ft_l = pad_x;
+                let ft_r = split_x - s(8.0);
+                let ft_t = bot_y as f32 + s(27.0);
+                let ft_b = bot_y as f32 + s(37.0);
+                let ft_rad = (ft_b - ft_t) * 0.5;
+                let ft_cov = (0.5 - sdf_rrect(px_f, py_f, ft_l, ft_t, ft_r, ft_b, ft_rad)).clamp(0.0, 1.0);
+                if ft_cov > 0.0 {
+                    over(0x241a3d, ft_cov);
+                    if fuel_shown.is_some() && fuel_frac > 0.005 {
+                        let fill_r = ft_l + (ft_r - ft_l) * fuel_frac;
+                        let f_edge = (fill_r - px_f + 0.5).clamp(0.0, 1.0) * ft_cov;
+                        if f_edge > 0.0 {
+                            let gt = (px_f - ft_l) / (ft_r - ft_l).max(1.0);
+                            over(lerp_col(f_c0, f_c1, gt), f_edge);
+                        }
+                    }
+                }
+
+                // Engine health bar track & fill
+                let et_l = split_x + s(6.0);
+                let et_r = w as f32 - pad_x;
+                let et_cov = (0.5 - sdf_rrect(px_f, py_f, et_l, ft_t, et_r, ft_b, ft_rad)).clamp(0.0, 1.0);
+                if et_cov > 0.0 {
+                    over(0x241a3d, et_cov);
+                    if eng_frac > 0.005 {
+                        let fill_r = et_l + (et_r - et_l) * eng_frac;
+                        let e_edge = (fill_r - px_f + 0.5).clamp(0.0, 1.0) * et_cov;
+                        if e_edge > 0.0 {
+                            let gt = (px_f - et_l) / (et_r - et_l).max(1.0);
+                            over(lerp_col(e_c0, e_c1, gt), e_edge);
+                        }
+                    }
+                }
+
+                // Crisp text overlay on bottom deck
+                let tc = (cover[(y * w + x) as usize] >> 8 & 0xff) as f32 / 255.0;
+                if tc > 0.0 {
+                    let txt_col = if px_f < split_x {
+                        if px_f > pad_x + s(58.0) { f_txt_col } else { 0xf4f0ff }
+                    } else if px_f > split_x + s(46.0) {
+                        e_txt_col
+                    } else {
+                        0xf4f0ff
+                    };
+                    over(txt_col, tc);
+                }
+            }
+
             let a8 = (a.clamp(0.0, 1.0) * 255.0) as u32;
             let pm = |sh: u32| (((c >> sh) & 0xff) * a8 / 255) << sh;
             px[(y * w + x) as usize] = a8 << 24 | pm(16) | pm(8) | pm(0);
         }
     }
-    Some((w, w, px))
+
+    Some((w, total_h, px))
+}
+
+static INTERACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static BLOCK_GRACE_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static GAME_HWND: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GAME_WNDPROC: AtomicUsize = AtomicUsize::new(0);
+static IN_GAME_WNDPROC: AtomicUsize = AtomicUsize::new(0);
+static CURSOR_SHOW_BUMPS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+const WM_TEKILA_INPUT_SYNC: u32 = WM_APP + 0x54;
+const CLOSE_GRACE_MS: u64 = 250;
+
+pub(crate) fn modern_interactive() -> bool {
+    INTERACTIVE.load(Ordering::Relaxed) || (OPEN.load(Ordering::Relaxed) && crate::dashboard::MODERN_UI.load(Ordering::Relaxed))
+}
+
+pub(crate) fn block_game_input() -> bool {
+    if modern_interactive() {
+        return true;
+    }
+    let until = BLOCK_GRACE_UNTIL.load(Ordering::Relaxed);
+    until != 0 && unsafe { GetTickCount64() } < until
+}
+
+fn arm_close_grace() {
+    BLOCK_GRACE_UNTIL.store(unsafe { GetTickCount64() }.saturating_add(CLOSE_GRACE_MS), Ordering::Relaxed);
+}
+
+struct InFlightGuard;
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        IN_GAME_WNDPROC.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+unsafe extern "system" fn game_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    IN_GAME_WNDPROC.fetch_add(1, Ordering::SeqCst);
+    let _g = InFlightGuard;
+    let orig = ORIG_GAME_WNDPROC.load(Ordering::SeqCst);
+    if msg == WM_TEKILA_INPUT_SYNC {
+        unsafe {
+            if wp != 0 {
+                ClipCursor(std::ptr::null());
+                // Ensure the game UI thread's cursor display count is >= 0 so the cursor stays
+                // visible even when moved outside the Tekila panel over the game window.
+                let mut bumps = 0i32;
+                for _ in 0..16 {
+                    let c = ShowCursor(1);
+                    if c > 0 {
+                        ShowCursor(0);
+                        break;
+                    }
+                    bumps += 1;
+                    if c >= 0 {
+                        break;
+                    }
+                }
+                if bumps > 0 {
+                    CURSOR_SHOW_BUMPS.fetch_add(bumps, Ordering::Relaxed);
+                }
+            } else {
+                let bumps = CURSOR_SHOW_BUMPS.swap(0, Ordering::Relaxed);
+                for _ in 0..bumps {
+                    ShowCursor(0);
+                }
+            }
+        }
+        return 0;
+    }
+    if msg == WM_NCDESTROY {
+        if GAME_HWND.load(Ordering::SeqCst) == hwnd as usize {
+            GAME_HWND.store(0, Ordering::SeqCst);
+            ORIG_GAME_WNDPROC.store(0, Ordering::SeqCst);
+            CURSOR_SHOW_BUMPS.store(0, Ordering::Relaxed);
+        }
+    } else if block_game_input() {
+        unsafe {
+            match msg {
+                WM_INPUT => {
+                    let mut hdr: RAWINPUTHEADER = std::mem::zeroed();
+                    let mut sz = std::mem::size_of::<RAWINPUTHEADER>() as u32;
+                    let ok = GetRawInputData(
+                        lp as HRAWINPUT,
+                        RID_HEADER,
+                        &mut hdr as *mut _ as *mut _,
+                        &mut sz,
+                        std::mem::size_of::<RAWINPUTHEADER>() as u32,
+                    );
+                    if ok != u32::MAX
+                        && (hdr.dwType == RIM_TYPEMOUSE
+                            || (hdr.dwType == RIM_TYPEKEYBOARD && crate::dashboard::is_typing()))
+                    {
+                        DefWindowProcW(hwnd, msg, wp, lp);
+                        return 0;
+                    }
+                }
+                WM_MOUSEMOVE
+                | WM_LBUTTONDOWN
+                | WM_LBUTTONUP
+                | WM_LBUTTONDBLCLK
+                | WM_RBUTTONDOWN
+                | WM_RBUTTONUP
+                | WM_RBUTTONDBLCLK
+                | WM_MBUTTONDOWN
+                | WM_MBUTTONUP
+                | WM_MBUTTONDBLCLK
+                | WM_MOUSEWHEEL
+                | WM_MOUSEHWHEEL
+                | WM_XBUTTONDOWN
+                | WM_XBUTTONUP
+                | WM_XBUTTONDBLCLK
+                | WM_NCMOUSEMOVE
+                | WM_NCLBUTTONDOWN
+                | WM_NCLBUTTONUP
+                | WM_NCRBUTTONDOWN
+                | WM_NCRBUTTONUP => {
+                    return 0;
+                }
+                WM_MOUSEACTIVATE => {
+                    return MA_NOACTIVATEANDEAT as LRESULT;
+                }
+                WM_SETCURSOR => {
+                    SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW));
+                    return 1;
+                }
+                WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP | WM_CHAR
+                    if crate::dashboard::is_typing() =>
+                {
+                    let vk = wp as u16;
+                    if vk != KEY_OPEN.load(Ordering::Relaxed) && vk != 0x1b {
+                        return 0;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    unsafe {
+        if orig != 0 {
+            let f: WNDPROC = Some(std::mem::transmute::<usize, unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT>(orig));
+            CallWindowProcW(f, hwnd, msg, wp, lp)
+        } else {
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+    }
+}
+
+unsafe fn install_game_wndproc(gw: HWND) {
+    if gw.is_null() {
+        return;
+    }
+    let cur = GAME_HWND.load(Ordering::SeqCst);
+    if cur == gw as usize {
+        return;
+    }
+    unsafe {
+        let our = game_wndproc as *const () as usize as isize;
+        let prev = SetWindowLongPtrW(gw, GWLP_WNDPROC, our);
+        if prev != 0 && prev != our {
+            ORIG_GAME_WNDPROC.store(prev as usize, Ordering::SeqCst);
+            GAME_HWND.store(gw as usize, Ordering::SeqCst);
+            log!("menu: subclassed game window {:#x} for Modern UI mouse isolation", gw as usize);
+        }
+    }
+}
+
+fn remove_game_wndproc() {
+    let gw = GAME_HWND.swap(0, Ordering::SeqCst) as HWND;
+    let orig = ORIG_GAME_WNDPROC.swap(0, Ordering::SeqCst);
+    if !gw.is_null() && orig != 0 {
+        unsafe {
+            let our = game_wndproc as *const () as usize as isize;
+            let bumps = CURSOR_SHOW_BUMPS.load(Ordering::Relaxed);
+            if bumps > 0 {
+                PostMessageW(gw, WM_TEKILA_INPUT_SYNC, 0, 0);
+            }
+            if GetWindowLongPtrW(gw, GWLP_WNDPROC) == our {
+                SetWindowLongPtrW(gw, GWLP_WNDPROC, orig as isize);
+            }
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(120);
+        while IN_GAME_WNDPROC.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+}
+
+unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
+    unsafe {
+        let changed = INTERACTIVE.swap(want, Ordering::Relaxed) != want;
+        if changed {
+            let ex = if want {
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+            } else {
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            };
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex as isize);
+            SetWindowPos(
+                h,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | if want { SWP_SHOWWINDOW } else { SWP_NOACTIVATE },
+            );
+            if want {
+                ClipCursor(std::ptr::null());
+                SetForegroundWindow(h);
+                SetFocus(h);
+                if let Some(gw) = gw {
+                    PostMessageW(gw, WM_TEKILA_INPUT_SYNC, 1, 0);
+                }
+            } else {
+                crate::dashboard::on_close();
+                arm_close_grace();
+                if let Some(gw) = gw.or_else(crate::shot::game_window) {
+                    PostMessageW(gw, WM_TEKILA_INPUT_SYNC, 0, 0);
+                    if crate::game_focused() {
+                        SetForegroundWindow(gw);
+                        SetFocus(gw);
+                    }
+                }
+            }
+        } else if want {
+            // Keep the cursor unclipped and focus on Tekila while Modern UI stays open.
+            ClipCursor(std::ptr::null());
+            if let Some(gw) = gw
+                && GetForegroundWindow() == gw
+            {
+                SetForegroundWindow(h);
+                SetFocus(h);
+            }
+        }
+    }
 }
 
 unsafe fn draw(h: HWND, origin: POINT, client_w: i32, client_h: i32) {
     unsafe {
         let open = MENU.lock().unwrap().open;
+        let modern = open && crate::dashboard::MODERN_UI.load(Ordering::Relaxed);
         let banner = if open { None } else { closed_banner() };
         let gauge = (!open && banner.is_none()).then(crate::toggles::gauge).flatten();
-        let frame = if open {
+        let frame = if modern {
+            crate::dashboard::render(client_h).map(|(w, hh, px)| (w, hh, Arc::new(px)))
+        } else if open {
             render(client_h).map(|(w, hh, px)| (w, hh, Arc::new(px)))
         } else if let Some((t, keys)) = banner {
             render_prompt(client_h, &t, keys)
@@ -2449,9 +3383,24 @@ unsafe fn draw(h: HWND, origin: POINT, client_w: i32, client_h: i32) {
         };
         let Some((w, hh, pixels)) = frame else { return };
         let m = (client_h as f32 / 1080.0 * 48.0) as i32;
-        let c = CORNER.load(Ordering::Relaxed) % 4;
-        let c = if gauge.is_some() { 3 } else { c };
-        let dst = POINT { x: if c & 1 == 1 { origin.x + client_w - w - m } else { origin.x + m }, y: if c & 2 == 2 { origin.y + client_h - hh - m } else { origin.y + m } };
+        let dst = if modern {
+            if let Some((px_x, px_y)) = crate::dashboard::panel_offset() {
+                POINT { x: px_x.clamp(origin.x, origin.x + (client_w - w).max(0)), y: px_y.clamp(origin.y, origin.y + (client_h - hh).max(0)) }
+            } else {
+                let dock = crate::dashboard::DOCK.load(Ordering::Relaxed) % 3;
+                let x = match dock {
+                    0 => origin.x + m / 2,
+                    1 => origin.x + ((client_w - w) / 2).max(0),
+                    _ => origin.x + (client_w - w - m / 2).max(0),
+                };
+                let y = origin.y + ((client_h - hh) / 2).max(0);
+                POINT { x, y }
+            }
+        } else {
+            let c = CORNER.load(Ordering::Relaxed) % 4;
+            let c = if gauge.is_some() { 3 } else { c };
+            POINT { x: if c & 1 == 1 { origin.x + client_w - w - m } else { origin.x + m }, y: if c & 2 == 2 { origin.y + client_h - hh - m } else { origin.y + m } }
+        };
         let size = SIZE { cx: w, cy: hh };
         // A layered window keeps the picture it was given: upload a new one or a new place only.
         let mut uploaded = UPLOADED.lock().unwrap();
@@ -2576,8 +3525,14 @@ const WM_WAKE: u32 = WM_APP + 1;
 static FAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether the overlay window has anything to show: the menu, a prompt or the speedometer.
+static RECORDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn recording() -> bool {
+    RECORDING.load(Ordering::Relaxed)
+}
+
 fn showing(open: bool) -> bool {
-    open || closed_banner().is_some() || crate::toggles::gauge().is_some()
+    !recording() && (open || closed_banner().is_some() || crate::toggles::gauge().is_some())
 }
 
 /// Wakes the overlay window the moment there is something to show: at [`IDLE_TICK`] it would
@@ -2605,6 +3560,7 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_TIMER | WM_WAKE => {
                 let open = showing(MENU.lock().unwrap().open) && crate::game_focused();
                 if open && let Some(gw) = crate::shot::game_window() {
+                    install_game_wndproc(gw);
                     if !FAST.swap(true, Ordering::Relaxed) {
                         SetTimer(h, 1, TICK, None);
                     }
@@ -2614,8 +3570,11 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     ClientToScreen(gw, &mut o);
                     SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
                     draw(h, o, r.right, r.bottom);
-                    ShowWindow(h, SW_SHOWNOACTIVATE);
+                    let modern = MENU.lock().unwrap().open && crate::dashboard::MODERN_UI.load(Ordering::Relaxed);
+                    ShowWindow(h, if modern { SW_SHOW } else { SW_SHOWNOACTIVATE });
+                    set_interactive(h, modern, Some(gw));
                 } else {
+                    set_interactive(h, false, crate::shot::game_window());
                     // Nothing to show any more: look at the game less often until `wake` is
                     // posted or one of those ticks finds something again.
                     if FAST.swap(false, Ordering::Relaxed) {
@@ -2626,7 +3585,73 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
                 0
             }
+            WM_SETCURSOR if INTERACTIVE.load(Ordering::Relaxed) => {
+                SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW));
+                1
+            }
+            WM_MOUSEMOVE if INTERACTIVE.load(Ordering::Relaxed) => {
+                let lx = (lp as i32 & 0xffff) as i16 as i32;
+                let ly = ((lp as i32 >> 16) & 0xffff) as i16 as i32;
+                let mut pt = POINT { x: lx, y: ly };
+                ClientToScreen(h, &mut pt);
+                if crate::dashboard::on_mouse_move(lx, ly, pt.x, pt.y) {
+                    PostMessageW(h, WM_WAKE, 0, 0);
+                }
+                0
+            }
+            WM_LBUTTONDOWN if INTERACTIVE.load(Ordering::Relaxed) => {
+                let lx = (lp as i32 & 0xffff) as i16 as i32;
+                let ly = ((lp as i32 >> 16) & 0xffff) as i16 as i32;
+                let mut pt = POINT { x: lx, y: ly };
+                ClientToScreen(h, &mut pt);
+                let mut wr: RECT = std::mem::zeroed();
+                GetWindowRect(h, &mut wr);
+                SetCapture(h);
+                crate::dashboard::on_mouse_down(lx, ly, pt.x, pt.y, wr.left, wr.top);
+                PostMessageW(h, WM_WAKE, 0, 0);
+                0
+            }
+            WM_LBUTTONUP if INTERACTIVE.load(Ordering::Relaxed) => {
+                ReleaseCapture();
+                crate::dashboard::on_mouse_up();
+                PostMessageW(h, WM_WAKE, 0, 0);
+                0
+            }
+            WM_MOUSEWHEEL if INTERACTIVE.load(Ordering::Relaxed) => {
+                let delta = ((wp >> 16) & 0xffff) as i16 as i32;
+                crate::dashboard::on_mouse_wheel(delta);
+                PostMessageW(h, WM_WAKE, 0, 0);
+                0
+            }
+            WM_RBUTTONDOWN
+            | WM_RBUTTONUP
+            | WM_RBUTTONDBLCLK
+            | WM_MBUTTONDOWN
+            | WM_MBUTTONUP
+            | WM_MBUTTONDBLCLK
+            | WM_XBUTTONDOWN
+            | WM_XBUTTONUP
+            | WM_XBUTTONDBLCLK
+            | WM_MOUSEHWHEEL
+                if INTERACTIVE.load(Ordering::Relaxed) =>
+            {
+                0
+            }
+            WM_KEYDOWN if INTERACTIVE.load(Ordering::Relaxed) => {
+                if crate::dashboard::on_key_down(wp as u16) {
+                    PostMessageW(h, WM_WAKE, 0, 0);
+                }
+                0
+            }
+            WM_CHAR if INTERACTIVE.load(Ordering::Relaxed) => {
+                if let Some(ch) = char::from_u32(wp as u32) {
+                    crate::dashboard::on_char(ch);
+                    PostMessageW(h, WM_WAKE, 0, 0);
+                }
+                0
+            }
             WM_CLOSE => {
+                set_interactive(h, false, crate::shot::game_window());
                 DestroyWindow(h);
                 0
             }
@@ -2658,6 +3683,7 @@ pub fn install() {
         }
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
         if !hook.is_null() {
@@ -2679,6 +3705,137 @@ pub fn remove() {
     if let Some(t) = THREAD.lock().unwrap().take() {
         let _ = t.join();
     }
+    remove_game_wndproc();
+}
+
+// --- Bridge helpers for `dashboard.rs` ---
+
+pub(crate) enum DashTail {
+    None,
+    Toggle(bool),
+    Value(String),
+}
+
+pub(crate) fn row_view_pub(l: String) -> (String, DashTail) {
+    if let Some(t) = l.strip_suffix(": on") {
+        return (t.into(), DashTail::Toggle(true));
+    }
+    if let Some(t) = l.strip_suffix(": off") {
+        return (t.into(), DashTail::Toggle(false));
+    }
+    if let Some((t, _)) = l.split_once("  \u{25b8}") {
+        return (t.into(), DashTail::None);
+    }
+    if let Some((t, v)) = l.rsplit_once(": ") {
+        return (t.into(), DashTail::Value(v.into()));
+    }
+    (l, DashTail::None)
+}
+
+pub(crate) fn vehicle_entries_snapshot() -> Vec<(String, String, u64, f32)> {
+    let m = MENU.lock().unwrap();
+    m.cats[2]
+        .iter()
+        .map(|e| (e.path.first().cloned().unwrap_or_else(|| "Other".into()), e.name.clone(), e.hash, e.size))
+        .collect()
+}
+
+pub(crate) fn group_label_pub(t: &str) -> String {
+    group_label(t)
+}
+
+pub(crate) fn status_snapshot() -> String {
+    MENU.lock().unwrap().status.clone()
+}
+
+pub(crate) fn set_status(s: String) {
+    MENU.lock().unwrap().status = s;
+}
+
+pub(crate) fn speed_unit_label() -> String {
+    speed_unit(false).0.to_string()
+}
+
+pub(crate) fn cycle_speed_unit_from_dash() -> String {
+    format!("{}: {}", tr("Speedometer unit"), speed_unit(true).0)
+}
+
+pub(crate) fn close_from_dash() {
+    let mut m = MENU.lock().unwrap();
+    m.open = false;
+    OPEN.store(false, Ordering::Relaxed);
+    end_search(&mut m);
+    KEYS.lock().unwrap().clear();
+    wake(false);
+}
+
+pub(crate) fn action_info_for_dash(id: usize) -> (String, String, Option<(Option<usize>, usize)>) {
+    let m = MENU.lock().unwrap();
+    let r = Row::Action(id);
+    let label = row_label(&m, &r);
+    let desc = help(&m, &r).to_string();
+    (label, desc, slider(id))
+}
+
+pub(crate) fn run_action_from_dash(g: &Game, id: usize) -> String {
+    if id == 203 {
+        return cycle_speed_unit_from_dash();
+    }
+    run_action(g, id)
+}
+
+pub(crate) fn slide_from_dash(g: &Game, id: usize, forward: bool) -> String {
+    if forward {
+        run_action(g, id)
+    } else {
+        slide_back(g, id)
+    }
+}
+
+pub(crate) fn search_action_ids(q: &str) -> Vec<usize> {
+    let m = MENU.lock().unwrap();
+    let hits = search_hits(m.index.iter().map(|f| (f.hay.as_str(), f.sec.as_str())), q);
+    let mut out = Vec::new();
+    for idx in hits {
+        if let Some(f) = m.index.get(idx)
+            && let Row::Action(id) = f.row
+            && !matches!(id, 0..=2 | 7 | 20 | 21 | 34 | 45 | 50 | 65 | 79 | 89 | 200..=202 | 204 | 207..=209 | 211 | 212 | 223..=225)
+            && !out.contains(&id)
+        {
+            out.push(id);
+        }
+    }
+    out
+}
+
+pub(crate) fn draw_banner_at(px: &mut [u32], stride: i32, ox: i32, oy: i32, target_w: i32) -> Option<i32> {
+    let h = banner_height(target_w)?;
+    let (tw, th) = (target_w as usize, h as usize);
+    let levels = banner_levels();
+    let (sw, sh, src) = levels.iter().rev().find(|l| l.0 >= tw).unwrap_or(&levels[0]);
+    let img = resample(src, *sw, *sh, tw, th);
+    let bh = (px.len() as i32) / stride.max(1);
+    for y in 0..th {
+        let dy = oy + y as i32;
+        if dy < 0 || dy >= bh {
+            continue;
+        }
+        for x in 0..tw {
+            let dx = ox + x as i32;
+            if dx < 0 || dx >= stride {
+                continue;
+            }
+            let p = img[y * tw + x];
+            let a = p >> 24;
+            if a == 0 {
+                continue;
+            }
+            let dst = px[(dy * stride + dx) as usize];
+            let c = |sh: u32| (((p >> sh) & 0xff) + ((dst >> sh) & 0xff) * (255 - a) / 255).min(255) << sh;
+            px[(dy * stride + dx) as usize] = 0xff00_0000 | c(16) | c(8) | c(0);
+        }
+    }
+    Some(h)
 }
 
 #[cfg(test)]
@@ -2768,9 +3925,11 @@ mod tests {
         v.extend(PEOPLE_GROUPS.iter().map(|g| g.1).chain(["Unnamed"]));
         v.extend(["game"].into_iter().chain(DIRTS.iter().map(|d| d.0)).chain(FLY_KEYS.iter().map(|f| f.1)));
         v.extend(toggles::WEATHERS.iter().map(|w| w.0).chain(toggles::VIGNETTES.iter().map(|w| w.0)).chain(toggles::FLY.iter().map(|w| w.0)).chain(esp::MODES.iter().map(|m| m.0)));
+        v.extend(people::BUILTIN_KITS.iter().map(|k| k.0));
+        v.extend(crate::character::STATES.into_iter().chain(crate::character::TEMPERS).chain(["Partners in Crime", "Breakdown", "Irredeemable", "Psycho (cracked)"]));
         {
             let m = MENU.lock().unwrap();
-            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).map(Row::Action));
+            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).map(Row::Action)).chain((216..=233).map(Row::Action));
             for r in rows.chain([Row::Search, Row::Slot(0), Row::Saved(0), Row::Pick(0, 0), Row::Pick(0, 1)]) {
                 v.push(help_en(&m, &r));
             }
@@ -2834,7 +3993,7 @@ mod tests {
     fn en_toml() {
         let keys = english_keys();
         assert!(keys.len() > 300 && keys.contains("Invincible (god mode)") && keys.contains("Language") && keys.contains("ON"));
-        assert!(!keys.contains("Jason") && !keys.contains("Psycho") && !keys.contains("Mandy"), "game names are not ours to translate");
+        assert!(!keys.contains("Jason") && !keys.contains("Mandy"), "game names are not ours to translate");
         let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
         let mut out = String::from(concat!(
             "# worldsmith menu text: the English originals. Written from the mod's code: do not edit by hand.\n",
