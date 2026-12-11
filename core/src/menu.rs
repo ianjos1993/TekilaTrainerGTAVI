@@ -3170,7 +3170,9 @@ const WM_TEKILA_INPUT_SYNC: u32 = WM_APP + 0x54;
 const CLOSE_GRACE_MS: u64 = 250;
 
 pub(crate) fn modern_interactive() -> bool {
-    INTERACTIVE.load(Ordering::Relaxed) || (OPEN.load(Ordering::Relaxed) && crate::dashboard::MODERN_UI.load(Ordering::Relaxed))
+    crate::game_focused()
+        && (INTERACTIVE.load(Ordering::Relaxed)
+            || (OPEN.load(Ordering::Relaxed) && crate::dashboard::MODERN_UI.load(Ordering::Relaxed)))
 }
 
 pub(crate) fn block_game_input() -> bool {
@@ -3232,6 +3234,27 @@ unsafe extern "system" fn game_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             ORIG_GAME_WNDPROC.store(0, Ordering::SeqCst);
             CURSOR_SHOW_BUMPS.store(0, Ordering::Relaxed);
         }
+    } else if msg == WM_ACTIVATE || msg == WM_ACTIVATEAPP {
+        let becoming_active = if msg == WM_ACTIVATE { (wp & 0xffff) != 0 } else { wp != 0 };
+        if becoming_active && OPEN.load(Ordering::Relaxed) {
+            let h = HWND_.load(Ordering::Relaxed);
+            if h != 0 {
+                unsafe { PostMessageW(h as HWND, WM_WAKE, 0, 0) };
+            }
+        }
+    } else if msg == WM_MOUSEACTIVATE
+        && !crate::game_focused()
+        && OPEN.load(Ordering::Relaxed)
+        && crate::dashboard::MODERN_UI.load(Ordering::Relaxed)
+    {
+        // User clicked back onto the game window after clicking outside (e.g. desktop / 2nd monitor).
+        // Activate the game cleanly (NEVER deadlock with MA_NOACTIVATEANDEAT!), eat the stray click
+        // so the character does not attack, and wake the Modern UI overlay immediately.
+        let h = HWND_.load(Ordering::Relaxed);
+        if h != 0 {
+            unsafe { PostMessageW(h as HWND, WM_WAKE, 0, 0) };
+        }
+        return MA_ACTIVATEANDEAT as LRESULT;
     } else if block_game_input() {
         unsafe {
             match msg {
@@ -3276,6 +3299,12 @@ unsafe extern "system" fn game_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     return 0;
                 }
                 WM_MOUSEACTIVATE => {
+                    // Game is already focused and Modern UI is open on top: keep the Tekila panel
+                    // active & visible without passing the accidental outside click to the game.
+                    let h = HWND_.load(Ordering::Relaxed);
+                    if h != 0 {
+                        PostMessageW(h as HWND, WM_WAKE, 0, 0);
+                    }
                     return MA_NOACTIVATEANDEAT as LRESULT;
                 }
                 WM_SETCURSOR => {
@@ -3599,7 +3628,8 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
                     draw(h, o, r.right, r.bottom);
                     let modern = MENU.lock().unwrap().open && crate::dashboard::MODERN_UI.load(Ordering::Relaxed);
-                    ShowWindow(h, if modern { SW_SHOW } else { SW_SHOWNOACTIVATE });
+                    let was_visible = IsWindowVisible(h) != 0;
+                    ShowWindow(h, if modern && !was_visible { SW_SHOW } else { SW_SHOWNOACTIVATE });
                     set_interactive(h, modern, Some(gw));
                 } else {
                     set_interactive(h, false, crate::shot::game_window());
@@ -3674,6 +3704,12 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_CHAR if INTERACTIVE.load(Ordering::Relaxed) => {
                 if let Some(ch) = char::from_u32(wp as u32) {
                     crate::dashboard::on_char(ch);
+                    PostMessageW(h, WM_WAKE, 0, 0);
+                }
+                0
+            }
+            WM_ACTIVATE => {
+                if (wp & 0xffff) == 0 && INTERACTIVE.load(Ordering::Relaxed) {
                     PostMessageW(h, WM_WAKE, 0, 0);
                 }
                 0
