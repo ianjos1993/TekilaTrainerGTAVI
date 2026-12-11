@@ -266,7 +266,7 @@ pub(crate) const SECTIONS: [(&str, &str, &[usize]); 26] = [
     ("My vehicles", "Your own cars: bring, claim, call, copy, remove, tracker, autopilot", &[71, 22, 34, 20, 21, 32, 72]),
     ("Vehicle tuning", "Repair, flip, max out, boost, refuel, fuel, invincible, auto-repair, nitrous", &[30, 36, 33, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
     ("Vehicle looks", "Clean or filthy, random looks, paint, finish, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12]),
-    ("Controls", "Engine, lights, doors, hazard lights, speedometer", &[67, 68, 232, 233, 69, 235, 236, 70, TOGGLE + 31, 203]),
+    ("Controls", "Engine, lights, doors, hazard lights, speedometer", &[67, 68, 232, 233, 69, 235, 236, 70, TOGGLE + 31, 203, 237]),
     ("Playable characters", "Play as Vicki, Mandy, or back to yourself", &[81, 82, 78]),
     ("Clothes", "Take off / put back; outfit next, remove piece, put piece back", &[60, 90, 57, 58, 59]),
     ("Body", "Chest and butt jiggle, muscle, weight, body type, training, apply", &[83, 84, 95, 94, 96, 226, 227, 228, 97]),
@@ -609,6 +609,15 @@ fn row_label(m: &Menu, r: &Row) -> String {
             232 => tr("Turn high beam on").into(),
             233 => tr("Turn high beam off").into(),
             234 => tr("Modern dashboard (Mouse)").into(),
+            237 => format!(
+                "{}: {}",
+                if crate::lang::code().starts_with("pt") {
+                    "Estilo do painel"
+                } else {
+                    "Dashboard style"
+                },
+                crate::speedo::style_label(crate::speedo::style_idx())
+            ),
             235 => format!("{}: {}", tr("Left indicator"), if crate::car::IND_LEFT.load(Ordering::Relaxed) { "on" } else { "off" }),
             236 => format!("{}: {}", tr("Right indicator"), if crate::car::IND_RIGHT.load(Ordering::Relaxed) { "on" } else { "off" }),
             216 => tr("Credits").into(),
@@ -770,6 +779,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             crate::dashboard::on_open();
             return tr("Modern dashboard (Mouse)").into();
         }
+        237 => return crate::speedo::step_style(true),
         _ => {}
     }
     let Some((ped, p, f)) = me(g) else { return tr("no player").into() };
@@ -1103,6 +1113,7 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         83 | 84 => at(jiggle::LEVEL[i - 83].load(Ordering::Relaxed), jiggle::LEVELS[i - 83]),
         94..=96 => Some(crate::body::slider(i - 94)),
         226..=228 => Some(crate::body::training_slider(i - 226)),
+        237 => at(crate::speedo::style_idx(), crate::speedo::STYLE_COUNT),
         42 => at(CORNER.load(Ordering::Relaxed), CORNERS.len()),
         98 => Some((Some(crate::lang::slider().0), crate::lang::slider().1)),
         99 => at(crate::hotkey::pad_choice(), crate::hotkey::PAD_CHOICES.len()),
@@ -1128,6 +1139,7 @@ fn slide_back(g: &Game, i: usize) -> String {
         83 | 84 => jiggle::prev(g, i - 83),
         94..=96 => crate::body::step(i - 94, false),
         226..=228 => crate::body::training_adjust(i - 226, -1),
+        237 => crate::speedo::step_style(false),
         42 => {
             let c = (CORNER.load(Ordering::Relaxed) + CORNERS.len() - 1) % CORNERS.len();
             CORNER.store(c, Ordering::Relaxed);
@@ -1793,6 +1805,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             142 => "No black bars at the top and bottom of the picture; off is the game's own",
             216 => "Tekila Trainer — based on worldsmith by worldsmithh (GPL-3.0)",
             234 => "Switches to the wide neon mouse dashboard with vehicle and weapon icons",
+            237 => "Left / Right cycles the seven vehicle dashboard styles; saved between runs",
             226..=228 => "Left / Right adjusts the level; press Apply changes to apply",
             229 => "Refills ammo for the weapons you already own",
             217 => "Mission assault rifle loadout with full ammo",
@@ -2716,6 +2729,30 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
     });
     let blink = (unsafe { GetTickCount64() } / 380) % 2 == 0;
     let pt = crate::lang::code().starts_with("pt");
+
+    if crate::speedo::style_idx() != 0 {
+        let (unit, unit_ratio) = speed_unit(false);
+        let input = crate::speedo::SpeedoInput {
+            client_h,
+            speed_display: speed * unit_ratio,
+            speed_kmh: speed,
+            top_kmh: top,
+            shown_kmh: shown,
+            unit,
+            unit_ratio,
+            rpm_val,
+            rpm_shown,
+            rpm_top,
+            rpm_top_k,
+            redline_frac,
+            near_redline,
+            fuel_shown,
+            cl,
+            blink,
+            pt,
+        };
+        return crate::speedo::render_variant(&input);
+    }
 
     let k = (client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;

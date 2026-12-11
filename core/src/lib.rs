@@ -27,6 +27,7 @@ mod hotkey;
 mod icons;
 mod scriptthread;
 mod settings;
+mod speedo;
 mod scriptspawn;
 mod jiggle;
 mod lang;
