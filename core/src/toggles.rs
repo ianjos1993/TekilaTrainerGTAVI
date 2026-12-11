@@ -149,13 +149,31 @@ const SEE_THROUGH_ALPHA: u64 = 110;
 pub static SPEED: AtomicU32 = AtomicU32::new(0x7fc0_0000);
 static TOP_SPEED: AtomicU32 = AtomicU32::new(0);
 pub static FUEL_FRAC: AtomicU32 = AtomicU32::new(0x7fc0_0000);
-static ENGINE_HEALTH: AtomicU32 = AtomicU32::new(0x447a_0000); // 1000.0f32
-static TANK_HEALTH: AtomicU32 = AtomicU32::new(0x447a_0000); // 1000.0f32
-static CLUSTER_FLAGS: AtomicU32 = AtomicU32::new(1); // bit0=engine_on, bit1=door_open
+static ENGINE_HEALTH: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0f32 (normalized 0.0..=1.0)
+static TANK_HEALTH: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0f32 (normalized 0.0..=1.0)
+// bit0=engine_on, bit1=door_open, bit2=ind_left, bit3=ind_right, bit4=lights_on, bit5=high_beam, bit6=live_signals_ok
+static CLUSTER_FLAGS: AtomicU32 = AtomicU32::new(1);
 static LAST_CAR_HANDLE: AtomicU64 = AtomicU64::new(0);
 static GAME_FIRST_PERSON: AtomicBool = AtomicBool::new(false);
 const IS_VEHICLE_ENGINE_ON: u64 = 0xD336_13CF_E552_CF8A;
 const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = 0x098A_5D55_219F_EBD4;
+const IS_VEHICLE_INDICATOR_LIGHT_ON: u64 = 0x7210_8D97_7846_C5D0;
+const IS_VEHICLE_LIGHT_ON: u64 = 0x67AB_7A08_3869_3A63;
+const LIGHT_KEY_HEADLIGHTS: u64 = 0xC6A2_C4F2;
+const LIGHT_KEY_HIGH_BEAM: u64 = 0xE3A0_BAC9;
+
+/// GTA VI vehicle health natives (`GET_VEHICLE_ENGINE_HEALTH`, `GET_VEHICLE_PETROL_TANK_HEALTH`)
+/// return a normalized `[0.0, 1.0]` float (unlike GTA V's `[0.0, 1000.0]`). Accept either scale.
+pub(crate) fn normalize_vehicle_health(v: f32) -> f32 {
+    if !v.is_finite() {
+        return 1.0;
+    }
+    if v > 1.5 {
+        (v / 1000.0).clamp(0.0, 1.0)
+    } else {
+        v.clamp(0.0, 1.0)
+    }
+}
 const GET_VEHICLE_ESTIMATED_MAX_SPEED: u64 = 0x6EAD_60F4_01AD_0CBB;
 const IS_FIRST_PERSON_CAMERA_ACTIVE: u64 = 0xE391_F2AC_5DB3_E2CB;
 const CAM_SETTINGS: u64 = 0x0507_3C20;
@@ -456,8 +474,8 @@ pub fn fuel_fraction() -> Option<f32> {
 pub struct ClusterState {
     pub fuel: Option<f32>,
     pub infinite_fuel: bool,
-    pub engine_health: f32, // 0.0..=1000.0
-    pub tank_health: f32,   // 0.0..=1000.0
+    pub engine_health: f32, // normalized 0.0..=1.0
+    pub tank_health: f32,   // normalized 0.0..=1.0
     pub engine_on: bool,
     pub door_open: bool,
     pub ind_left: bool,
@@ -470,19 +488,36 @@ pub struct ClusterState {
 
 pub fn cluster() -> ClusterState {
     let flags = CLUSTER_FLAGS.load(Ordering::Relaxed);
-    let hazards = crate::car::HAZARDS.load(Ordering::Relaxed);
+    let live_ok = (flags & (1 << 6)) != 0;
+    let (ind_left, ind_right, hazards, lights_on, high_beam) = if live_ok {
+        let l = (flags & (1 << 2)) != 0;
+        let r = (flags & (1 << 3)) != 0;
+        let hi = (flags & (1 << 5)) != 0;
+        let lo = hi || (flags & (1 << 4)) != 0;
+        (l, r, l && r, lo, hi)
+    } else {
+        let h = crate::car::HAZARDS.load(Ordering::Relaxed);
+        let hi = crate::car::HIGH_BEAM.load(Ordering::Relaxed);
+        (
+            h || crate::car::IND_LEFT.load(Ordering::Relaxed),
+            h || crate::car::IND_RIGHT.load(Ordering::Relaxed),
+            h,
+            hi || crate::car::LIGHT.load(Ordering::Relaxed) == 1,
+            hi,
+        )
+    };
     ClusterState {
         fuel: fuel_fraction(),
         infinite_fuel: is_on(FUEL),
-        engine_health: f32::from_bits(ENGINE_HEALTH.load(Ordering::Relaxed)).clamp(0.0, 1000.0),
-        tank_health: f32::from_bits(TANK_HEALTH.load(Ordering::Relaxed)).clamp(0.0, 1000.0),
+        engine_health: f32::from_bits(ENGINE_HEALTH.load(Ordering::Relaxed)).clamp(0.0, 1.0),
+        tank_health: f32::from_bits(TANK_HEALTH.load(Ordering::Relaxed)).clamp(0.0, 1.0),
         engine_on: (flags & 1) != 0,
         door_open: (flags & 2) != 0,
-        ind_left: hazards || crate::car::IND_LEFT.load(Ordering::Relaxed),
-        ind_right: hazards || crate::car::IND_RIGHT.load(Ordering::Relaxed),
+        ind_left,
+        ind_right,
         hazards,
-        lights_on: crate::car::LIGHT.load(Ordering::Relaxed) == 1,
-        high_beam: crate::car::HIGH_BEAM.load(Ordering::Relaxed),
+        lights_on,
+        high_beam,
         nitrous: is_on(NITROUS),
     }
 }
@@ -623,21 +658,35 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
                     .unwrap_or(f32::NAN);
                 FUEL_FRAC.store(fuel_val.to_bits(), Ordering::Relaxed);
                 let eng_h = native(crate::scriptthread::GET_VEHICLE_ENGINE_HEALTH, &car)
-                    .map(|r| f32::from_bits(r[0] as u32))
-                    .filter(|v| v.is_finite())
-                    .unwrap_or(1000.0);
+                    .map(|r| normalize_vehicle_health(f32::from_bits(r[0] as u32)))
+                    .unwrap_or(1.0);
                 ENGINE_HEALTH.store(eng_h.to_bits(), Ordering::Relaxed);
                 let tank_h = native(crate::scriptthread::GET_VEHICLE_PETROL_TANK_HEALTH, &car)
-                    .map(|r| f32::from_bits(r[0] as u32))
-                    .filter(|v| v.is_finite())
-                    .unwrap_or(1000.0);
+                    .map(|r| normalize_vehicle_health(f32::from_bits(r[0] as u32)))
+                    .unwrap_or(1.0);
                 TANK_HEALTH.store(tank_h.to_bits(), Ordering::Relaxed);
                 let eng_on = native(IS_VEHICLE_ENGINE_ON, &car).is_some_and(|r| r[0] & 0xff != 0);
                 let door_open = (0..6).any(|d| {
                     native(GET_VEHICLE_DOOR_ANGLE_RATIO, &[car[0], car[1], d])
                         .is_some_and(|r| f32::from_bits(r[0] as u32) > 0.1)
                 });
-                CLUSTER_FLAGS.store(u32::from(eng_on) | (u32::from(door_open) << 1), Ordering::Relaxed);
+                let live_l = native(IS_VEHICLE_INDICATOR_LIGHT_ON, &[car[0], car[1], 1]).map(|r| r[0] & 0xff != 0);
+                let live_r = native(IS_VEHICLE_INDICATOR_LIGHT_ON, &[car[0], car[1], 0]).map(|r| r[0] & 0xff != 0);
+                let live_lo = native(IS_VEHICLE_LIGHT_ON, &[car[0], car[1], LIGHT_KEY_HEADLIGHTS]).map(|r| r[0] & 0xff != 0);
+                let live_hi = native(IS_VEHICLE_LIGHT_ON, &[car[0], car[1], LIGHT_KEY_HIGH_BEAM]).map(|r| r[0] & 0xff != 0);
+                let live_ok = live_l.is_some() || live_r.is_some() || live_lo.is_some() || live_hi.is_some();
+                let ind_l = live_l.unwrap_or_else(|| crate::car::HAZARDS.load(Ordering::Relaxed) || crate::car::IND_LEFT.load(Ordering::Relaxed));
+                let ind_r = live_r.unwrap_or_else(|| crate::car::HAZARDS.load(Ordering::Relaxed) || crate::car::IND_RIGHT.load(Ordering::Relaxed));
+                let hi = live_hi.unwrap_or_else(|| crate::car::HIGH_BEAM.load(Ordering::Relaxed));
+                let lo = hi || live_lo.unwrap_or_else(|| crate::car::LIGHT.load(Ordering::Relaxed) == 1);
+                let flags = u32::from(eng_on)
+                    | (u32::from(door_open) << 1)
+                    | (u32::from(ind_l) << 2)
+                    | (u32::from(ind_r) << 3)
+                    | (u32::from(lo) << 4)
+                    | (u32::from(hi) << 5)
+                    | (u32::from(live_ok) << 6);
+                CLUSTER_FLAGS.store(flags, Ordering::Relaxed);
                 GAME_FIRST_PERSON.store(native(IS_FIRST_PERSON_CAMERA_ACTIVE, &[1, 0, 0]).is_some_and(|r| r[0] & 0xff != 0), Ordering::Relaxed);
             } else {
                 LAST_CAR_HANDLE.store(0, Ordering::Relaxed);
@@ -1305,5 +1354,29 @@ mod tests {
         assert_eq!((VIGNETTES[5].0, f(pink), f(pink + 12)), ("Pink", 1.0, 0.6));
         assert_eq!((VIGNETTES[1].0, f(PRESETS + 16 + 12)), ("Off", 0.0));
         assert!(c.len() <= 0x1000);
+    }
+
+    #[test]
+    fn cluster_health_and_live_signals() {
+        use super::{CLUSTER_FLAGS, ENGINE_HEALTH, Ordering, cluster, normalize_vehicle_health};
+        assert_eq!(normalize_vehicle_health(1.0), 1.0);
+        assert_eq!(normalize_vehicle_health(0.5), 0.5);
+        assert_eq!(normalize_vehicle_health(0.0), 0.0);
+        assert_eq!(normalize_vehicle_health(-50.0), 0.0);
+        assert_eq!(normalize_vehicle_health(1000.0), 1.0);
+        assert_eq!(normalize_vehicle_health(500.0), 0.5);
+        assert_eq!(normalize_vehicle_health(f32::NAN), 1.0);
+
+        ENGINE_HEALTH.store(1.0f32.to_bits(), Ordering::Relaxed);
+        // Live signals: engine_on + right indicator + high beam
+        CLUSTER_FLAGS.store(1 | (1 << 3) | (1 << 5) | (1 << 6), Ordering::Relaxed);
+        let c = cluster();
+        assert!(c.engine_on && !c.ind_left && c.ind_right && !c.hazards && c.lights_on && c.high_beam);
+        assert_eq!(c.engine_health, 1.0);
+        // Live hazards: both left & right active
+        CLUSTER_FLAGS.store(1 | (1 << 2) | (1 << 3) | (1 << 6), Ordering::Relaxed);
+        let h = cluster();
+        assert!(h.ind_left && h.ind_right && h.hazards);
+        CLUSTER_FLAGS.store(1, Ordering::Relaxed);
     }
 }

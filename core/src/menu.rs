@@ -2715,7 +2715,7 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
     let mut cover = vec![0u32; (w * total_h) as usize];
     let pad_x = s(14.0);
     let split_x = pad_x + (w as f32 - pad_x * 2.0) * 0.62;
-    let eng_pct = (cl.engine_health / 10.0).clamp(0.0, 100.0).round() as u32;
+    let eng_pct = (cl.engine_health * 100.0).clamp(0.0, 100.0).round() as u32;
 
     unsafe {
         let screen = GetDC(std::ptr::null_mut());
@@ -2842,8 +2842,8 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
     let left_lit = cl.ind_left && blink;
     let right_lit = cl.ind_right && blink;
 
-    let eng_crit = cl.engine_health < 350.0 || cl.tank_health < 650.0;
-    let eng_warn = cl.engine_health < 650.0 || !cl.engine_on;
+    let eng_crit = cl.engine_health < 0.35 || (cl.tank_health < 0.35 && cl.engine_health < 0.90);
+    let eng_warn = cl.engine_health < 0.65 || !cl.engine_on;
     let (eng_lamp_col, eng_lamp_lit) = if eng_crit {
         if blink { (0xff2455, true) } else { (0x4a1628, false) }
     } else if eng_warn {
@@ -2876,10 +2876,10 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         (0x99183a, 0xcc2952, 0xff6b8b)
     };
 
-    let eng_frac = (cl.engine_health / 1000.0).clamp(0.0, 1.0);
-    let (e_c0, e_c1, e_txt_col): (u32, u32, u32) = if cl.engine_health >= 650.0 {
+    let eng_frac = cl.engine_health.clamp(0.0, 1.0);
+    let (e_c0, e_c1, e_txt_col): (u32, u32, u32) = if cl.engine_health >= 0.65 {
         (0x00e5ff, 0x00e676, 0x2ee6a6)
-    } else if cl.engine_health >= 350.0 {
+    } else if cl.engine_health >= 0.35 {
         (0xff7b3b, 0xffb020, 0xffb020)
     } else if blink {
         (0xff1e56, 0xff4d6d, 0xff3b6b)
