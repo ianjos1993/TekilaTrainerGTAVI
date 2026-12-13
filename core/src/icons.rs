@@ -525,7 +525,7 @@ pub fn pretty_vehicle_name(raw: &str) -> String {
     out
 }
 
-// --- Custom PNG & BMP icon cache (`%LOCALAPPDATA%/UnBK Trainer/icons/{vehicles,weapons}/<name>.{png,bmp}`) ---
+// --- Custom PNG & BMP icon cache (`%LOCALAPPDATA%/Tekila Trainer/icons/{vehicles,weapons}/<name>.{png,bmp}`) ---
 
 struct CachedIcon {
     w: usize,

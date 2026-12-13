@@ -16,7 +16,7 @@ fn wide(p: &Path) -> Vec<u16> {
 }
 
 fn log(dir: &Path, text: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("unbk-trainer.log")) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("tekila-trainer.log")) {
         let secs = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
         let _ = writeln!(f, "[{secs:.3}] loader: {text}");
     }
@@ -34,12 +34,16 @@ extern "system" fn DllMain(module: HINSTANCE, reason: u32, _: *mut core::ffi::c_
 }
 
 fn core_path(dir: &Path) -> PathBuf {
-    std::fs::read_to_string(dir.join("unbk-trainer.dev"))
+    std::fs::read_to_string(dir.join("tekila-trainer.dev"))
+        .or_else(|_| std::fs::read_to_string(dir.join("unbk-trainer.dev")))
         .or_else(|_| std::fs::read_to_string(dir.join("worldsmith.dev")))
         .ok()
         .map(|s| PathBuf::from(s.trim()))
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| dir.join("unbk-trainer").join("unbk_trainer_core.dll"))
+        .unwrap_or_else(|| {
+            let tekila = dir.join("tekila-trainer").join("tekila_trainer_core.dll");
+            if tekila.is_file() { tekila } else { dir.join("unbk-trainer").join("unbk_trainer_core.dll") }
+        })
 }
 
 struct Loaded {
@@ -69,7 +73,7 @@ fn load(dir: &Path, src: &Path, live: &Path, n: u32) -> Result<Loaded, String> {
 }
 
 #[cfg(feature = "embed")]
-const EMBEDDED_CORE: Option<&[u8]> = Some(include_bytes!(env!("UNBK_TRAINER_CORE")));
+const EMBEDDED_CORE: Option<&[u8]> = Some(include_bytes!(env!("TEKILA_TRAINER_CORE")));
 #[cfg(not(feature = "embed"))]
 const EMBEDDED_CORE: Option<&[u8]> = None;
 
@@ -128,17 +132,33 @@ fn writable(dir: &Path) -> bool {
 }
 
 fn data_dir(dll_dir: &Path) -> PathBuf {
-    if dll_dir.join("unbk-trainer.dev").exists() || dll_dir.join("worldsmith.dev").exists() {
+    if dll_dir.join("tekila-trainer.dev").exists() || dll_dir.join("unbk-trainer.dev").exists() || dll_dir.join("worldsmith.dev").exists() {
         return dll_dir.to_path_buf();
     }
     let legacy = dll_dir.join("worldsmith");
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let home = env("UNBK_TRAINER_DATA_DIR")
-        .or_else(|| env("WORLDSMITH_DATA_DIR"))
-        .or_else(|| env("LOCALAPPDATA").map(|p| p.join("UnBK Trainer")).filter(|p| writable(p)))
-        .or_else(|| env("USERPROFILE").map(|p| p.join(r"AppData\LocalLow\UnBK Trainer")).filter(|p| writable(p)))
+    let local = env("LOCALAPPDATA");
+    let profile = env("USERPROFILE");
+    let explicit_env = env("TEKILA_TRAINER_DATA_DIR")
+        .or_else(|| env("UNBK_TRAINER_DATA_DIR"))
+        .or_else(|| env("WORLDSMITH_DATA_DIR"));
+    let has_explicit = explicit_env.is_some();
+    let home = explicit_env
+        .or_else(|| local.as_ref().map(|p| p.join("Tekila Trainer")).filter(|p| writable(p)))
+        .or_else(|| profile.as_ref().map(|p| p.join(r"AppData\LocalLow\Tekila Trainer")).filter(|p| writable(p)))
         .unwrap_or_else(|| legacy.clone());
-    if home != legacy && legacy.is_dir() && !home.join("settings.txt").exists() {
+    // Merge legacy folders without replacing current files. This also migrates catalogs when a
+    // new Tekila settings folder already exists, which used to leave fresh installs incomplete.
+    if home != legacy {
+        if !has_explicit {
+            if let Some(local) = local {
+                copy_tree(&local.join("UnBK Trainer"), &home);
+                copy_tree(&local.join("worldsmith"), &home);
+            }
+            if let Some(profile) = profile {
+                copy_tree(&profile.join(r"AppData\LocalLow\UnBK Trainer"), &home);
+            }
+        }
         copy_tree(&legacy, &home);
     }
     home
@@ -170,13 +190,13 @@ fn run(me: PathBuf) {
     let dir = data_dir(&dll_dir);
     let _ = std::fs::create_dir_all(&dir);
     if !first_in_process() {
-        log(&dir, &format!("{} stays idle: another UnBK Trainer already runs in this process", me.display()));
+        log(&dir, &format!("{} stays idle: another Tekila Trainer already runs in this process", me.display()));
         return;
     }
     if EMBEDDED_CORE.is_some() {
         clean_old_install(&dll_dir);
     }
-    let live = std::env::temp_dir().join("unbk-trainer-live");
+    let live = std::env::temp_dir().join("tekila-trainer-live");
     let _ = std::fs::create_dir_all(&live);
     if let Ok(old) = std::fs::read_dir(&live) {
         for e in old.flatten() {

@@ -685,72 +685,73 @@ pub static EQUIP_IN_HAND: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 
 // All 56 confirmed GTA VI 1.0.2.1 `weaponspec_*_default` inventory weapon hashes
 // (cross-referenced with NotHGM/gta6-hash-database community hash table).
-pub const CONFIRMED_WEAPONS: [(u32, &str); 56] = [
+// Tuple: (hash, English name, Brazilian Portuguese name).
+pub const CONFIRMED_WEAPONS: [(u32, &str, &str); 56] = [
     // Assault / Tactical Rifles
-    (0x5DD5_E66D, "Kozlov KZ-59 (Assault Rifle)"),
-    (0xD20C_3144, "AdB FRA (Battle Rifle)"),
-    (0x1CDD_313E, "Hillinger Heathen (Bullpup Rifle)"),
-    (0x298D_4E30, "Duke 556 (Carbine Rifle)"),
-    (0xB371_B958, "Vom Feuer VF-G1 (Special Rifle)"),
-    (0xE685_E32F, "Hawk & Little Mediator (Carbine)"),
-    (0x7708_0F3E, "Wortham W-14 (Hunting Rifle)"),
-    (0xACBF_3E81, "Hillinger M306 (Marksman Rifle)"),
-    (0x5694_B416, "Wortham W-22 (Sporting Rifle)"),
+    (0x5DD5_E66D, "Kozlov KZ-59 (Assault Rifle)", "Kozlov KZ-59 (Fuzil de Assalto)"),
+    (0xD20C_3144, "AdB FRA (Battle Rifle)", "AdB FRA (Fuzil de Batalha)"),
+    (0x1CDD_313E, "Hillinger Heathen (Bullpup Rifle)", "Hillinger Heathen (Fuzil Bullpup)"),
+    (0x298D_4E30, "Duke 556 (Carbine Rifle)", "Duke 556 (Carabina)"),
+    (0xB371_B958, "Vom Feuer VF-G1 (Special Rifle)", "Vom Feuer VF-G1 (Fuzil Especial)"),
+    (0xE685_E32F, "Hawk & Little Mediator (Carbine)", "Hawk & Little Mediator (Carabina Tática)"),
+    (0x7708_0F3E, "Wortham W-14 (Hunting Rifle)", "Wortham W-14 (Rifle de Caça)"),
+    (0xACBF_3E81, "Hillinger M306 (Marksman Rifle)", "Hillinger M306 (Rifle de Precisão)"),
+    (0x5694_B416, "Wortham W-22 (Sporting Rifle)", "Wortham W-22 (Rifle Esportivo)"),
     // SMGs
-    (0x78F7_8BAD, "AdB PD-90 (Assault SMG)"),
-    (0x42A2_194A, "Schlamm DW-9 (Combat PDW)"),
-    (0x9B87_7501, "Vom Feuer VF5 (Compact SMG)"),
-    (0x5EA6_E528, "BZI Vatra (Heavy SMG)"),
-    (0x817F_229B, "Zhang Wu Type 9 (Machine Pistol)"),
-    (0x241C_85A2, "Wortham W-10 (Micro SMG)"),
-    (0x3B20_9582, "Deever Tech DSG (Tactical SMG)"),
+    (0x78F7_8BAD, "AdB PD-90 (Assault SMG)", "AdB PD-90 (Submetralhadora de Assalto)"),
+    (0x42A2_194A, "Schlamm DW-9 (Combat PDW)", "Schlamm DW-9 (SMG PDW de Combate)"),
+    (0x9B87_7501, "Vom Feuer VF5 (Compact SMG)", "Vom Feuer VF5 (Submetralhadora Compacta)"),
+    (0x5EA6_E528, "BZI Vatra (Heavy SMG)", "BZI Vatra (Submetralhadora Pesada)"),
+    (0x817F_229B, "Zhang Wu Type 9 (Machine Pistol)", "Zhang Wu Type 9 (Pistola Metralhadora)"),
+    (0x241C_85A2, "Wortham W-10 (Micro SMG)", "Wortham W-10 (Micro SMG)"),
+    (0x3B20_9582, "Deever Tech DSG (Tactical SMG)", "Deever Tech DSG (Submetralhadora Tática)"),
     // Shotguns
-    (0x8A47_693C, "Goodwin Comshot 12 (Shotgun)"),
-    (0x6231_5124, "Kozlov KVGA-12 (Auto Shotgun)"),
-    (0xA4C5_1AAE, "Girardi Super400 (Combat Shotgun)"),
-    (0x6EE1_85AC, "Mason & Keen Longshot (Double Shotgun)"),
-    (0xF238_661C, "Fortune & Son Moreland 850 (Pump Shotgun)"),
-    (0x3A7F_4DE1, "Shrewsbury Drifter (Sawed-Off Shotgun)"),
-    (0x2E40_179C, "Girardi AZ1200 (Semi-Auto Shotgun)"),
+    (0x8A47_693C, "Goodwin Comshot 12 (Shotgun)", "Goodwin Comshot 12 (Escopeta)"),
+    (0x6231_5124, "Kozlov KVGA-12 (Auto Shotgun)", "Kozlov KVGA-12 (Escopeta Automática)"),
+    (0xA4C5_1AAE, "Girardi Super400 (Combat Shotgun)", "Girardi Super400 (Escopeta de Combate)"),
+    (0x6EE1_85AC, "Mason & Keen Longshot (Double Shotgun)", "Mason & Keen Longshot (Escopeta Cano Duplo)"),
+    (0xF238_661C, "Fortune & Son Moreland 850 (Pump Shotgun)", "Fortune & Son Moreland 850 (Escopeta Pump)"),
+    (0x3A7F_4DE1, "Shrewsbury Drifter (Sawed-Off Shotgun)", "Shrewsbury Drifter (Escopeta Cano Serrado)"),
+    (0x2E40_179C, "Girardi AZ1200 (Semi-Auto Shotgun)", "Girardi AZ1200 (Escopeta Semiautomática)"),
     // Snipers
-    (0x13A8_DC79, "Fortune & Son Laird 350 (Sniper)"),
-    (0xF6F0_83A9, "Fairview FF-50 (Heavy Sniper)"),
-    (0x3DB0_3763, "Shrewsbury SM-69 (Hunter Sniper)"),
-    (0x2F82_4957, "Fairview FF-SR (Service Sniper)"),
+    (0x13A8_DC79, "Fortune & Son Laird 350 (Sniper)", "Fortune & Son Laird 350 (Sniper)"),
+    (0xF6F0_83A9, "Fairview FF-50 (Heavy Sniper)", "Fairview FF-50 (Sniper Pesada)"),
+    (0x3DB0_3763, "Shrewsbury SM-69 (Hunter Sniper)", "Shrewsbury SM-69 (Sniper de Caça)"),
+    (0x2F82_4957, "Fairview FF-SR (Service Sniper)", "Fairview FF-SR (Sniper Militar)"),
     // Pistols
-    (0xA0F6_D6A7, "Scorpio Nipper .38 (Pistol)"),
-    (0x29EB_8AE0, "Fairview Kalinga .50 (Pistol)"),
-    (0x362C_337E, "Girardi ES9 (Military Pistol)"),
-    (0x5875_B5DC, "Klose K17 (Polymer Pistol)"),
-    (0x6370_1876, "Duke 1922 (Service Pistol)"),
-    (0x9FCA_D864, "Schlamm DRX (Tactical Pistol)"),
-    (0xF591_E1D5, "Coil Shocker (Stun Gun)"),
+    (0xA0F6_D6A7, "Scorpio Nipper .38 (Pistol)", "Scorpio Nipper .38 (Pistola)"),
+    (0x29EB_8AE0, "Fairview Kalinga .50 (Pistol)", "Fairview Kalinga .50 (Pistola .50)"),
+    (0x362C_337E, "Girardi ES9 (Military Pistol)", "Girardi ES9 (Pistola Militar)"),
+    (0x5875_B5DC, "Klose K17 (Polymer Pistol)", "Klose K17 (Pistola de Polímero)"),
+    (0x6370_1876, "Duke 1922 (Service Pistol)", "Duke 1922 (Pistola de Serviço)"),
+    (0x9FCA_D864, "Schlamm DRX (Tactical Pistol)", "Schlamm DRX (Pistola Tática)"),
+    (0xF591_E1D5, "Coil Shocker (Stun Gun)", "Coil Shocker (Arma de Choque / Taser)"),
     // Revolvers
-    (0xB094_2FB7, "Hawk & Little .38 (Revolver)"),
-    (0x40C2_BFB8, "Wortham WCR1 (Compact Revolver)"),
-    (0xA96D_4140, "Scorpio Akulus (Heavy Revolver)"),
-    (0x796A_1F2A, "Hawk & Little Morgan (Long Revolver)"),
-    (0x6390_0E61, "Duke Mustang .357 (Magnum Revolver)"),
+    (0xB094_2FB7, "Hawk & Little .38 (Revolver)", "Hawk & Little .38 (Revólver)"),
+    (0x40C2_BFB8, "Wortham WCR1 (Compact Revolver)", "Wortham WCR1 (Revólver Compacto)"),
+    (0xA96D_4140, "Scorpio Akulus (Heavy Revolver)", "Scorpio Akulus (Revólver Pesado)"),
+    (0x796A_1F2A, "Hawk & Little Morgan (Long Revolver)", "Hawk & Little Morgan (Revólver Longo)"),
+    (0x6390_0E61, "Duke Mustang .357 (Magnum Revolver)", "Duke Mustang .357 (Revólver Magnum)"),
     // Heavy & Launchers
-    (0xD188_2243, "AdB M350 (Combat MG)"),
-    (0xF2FB_85F4, "Goodwin LMG 6 (Heavy MG)"),
-    (0x9A60_5B86, "Hillinger Boomer (Compact Launcher)"),
-    (0x7115_D13A, "Deever Tech GLR40 (Grenade Launcher)"),
-    (0x1FEF_3CBD, "Hauners H-AT (RPG Launcher)"),
-    (0x9C77_67FE, "Arras Bullhead (Speargun Launcher)"),
+    (0xD188_2243, "AdB M350 (Combat MG)", "AdB M350 (Metralhadora de Combate)"),
+    (0xF2FB_85F4, "Goodwin LMG 6 (Heavy MG)", "Goodwin LMG 6 (Metralhadora Pesada)"),
+    (0x9A60_5B86, "Hillinger Boomer (Compact Launcher)", "Hillinger Boomer (Lança-Granadas Compacto)"),
+    (0x7115_D13A, "Deever Tech GLR40 (Grenade Launcher)", "Deever Tech GLR40 (Lança-Granadas)"),
+    (0x1FEF_3CBD, "Hauners H-AT (RPG Launcher)", "Hauners H-AT (Lança-Foguetes RPG)"),
+    (0x9C77_67FE, "Arras Bullhead (Speargun Launcher)", "Arras Bullhead (Lança-Arpão)"),
     // Melee & Tools
-    (0x29E4_8687, "Baseball Bat"),
-    (0x3043_58ED, "Baton (Melee)"),
-    (0x6B99_2EEE, "Hunting Knife"),
-    (0xE957_8D10, "Brass Knuckles"),
-    (0x25DC_BACC, "Pool Cue"),
-    (0xEBA4_BBDE, "Flashlight (Melee)"),
-    (0xCCCA_787D, "Fishing Rod (Melee)"),
+    (0x29E4_8687, "Baseball Bat", "Taco de Beisebol"),
+    (0x3043_58ED, "Baton (Melee)", "Cassetete (Corpo a Corpo)"),
+    (0x6B99_2EEE, "Hunting Knife", "Faca de Caça"),
+    (0xE957_8D10, "Brass Knuckles", "Soco Inglês"),
+    (0x25DC_BACC, "Pool Cue", "Taco de Sinuca"),
+    (0xEBA4_BBDE, "Flashlight (Melee)", "Lanterna (Corpo a Corpo)"),
+    (0xCCCA_787D, "Fishing Rod (Melee)", "Vara de Pesca (Corpo a Corpo)"),
     // Throwables
-    (0x25EA_E03C, "Sticky Bomb"),
-    (0x82AC_E2D4, "Flash Grenade"),
-    (0xC24E_18BF, "Frag Grenade"),
-    (0x517A_B3F0, "Molotov"),
+    (0x25EA_E03C, "Sticky Bomb", "Bomba Adesiva (C4)"),
+    (0x82AC_E2D4, "Flash Grenade", "Granada de Luz (Flashbang)"),
+    (0xC24E_18BF, "Frag Grenade", "Granada de Fragmentação"),
+    (0x517A_B3F0, "Molotov", "Coquetel Molotov"),
 ];
 
 // Exact verified (weaponspec_hash, muzzle_slot_hash, suppressor_mod_hash) pairs for GTA VI 1.0.2.1.
@@ -780,10 +781,97 @@ const KNOWN_SUPPRESSORS: [(u32, u32, u32); 23] = [
     (0x5694_B416, 0x21E2_4A4D, 0x4038_C079), // tacrifle_sporting (Wortham W-22)
 ];
 
-pub fn weapon_catalog_list() -> Vec<(u32, String)> {
-    let mut out: Vec<(u32, String)> = CONFIRMED_WEAPONS
+/// Lowercases and strips Portuguese diacritics so searches like "revolver", "lanca",
+/// "escopeta automatica" or "faca de caca" match regardless of accents or casing.
+pub fn fold_search(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        for lc in ch.to_lowercase() {
+            let mapped = match lc {
+                'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'í' | 'ì' | 'î' | 'ï' => 'i',
+                'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+                'ú' | 'ù' | 'û' | 'ü' => 'u',
+                'ç' => 'c',
+                'ñ' => 'n',
+                other => other,
+            };
+            out.push(mapped);
+        }
+    }
+    out
+}
+
+/// Matches a weapon against a query in EITHER Portuguese or English (accent-insensitive, multi-word).
+pub fn weapon_matches_query(
+    hash: u32,
+    en: &str,
+    pt_name: &str,
+    cat_en: &str,
+    cat_pt: &str,
+    query: &str,
+) -> bool {
+    let q = fold_search(query);
+    let mut tokens = q.split_whitespace();
+    let Some(first) = tokens.next() else {
+        return true;
+    };
+    let haystack = format!(
+        "{} {} {} {} 0x{:08x}",
+        fold_search(en),
+        fold_search(pt_name),
+        fold_search(cat_en),
+        fold_search(cat_pt),
+        hash
+    );
+    if !haystack.contains(first) {
+        return false;
+    }
+    tokens.all(|tok| haystack.contains(tok))
+}
+
+/// Concise alternate-language hint shown beside the category on weapon cards so both PT-BR and EN
+/// are immediately visible without repeating the firearm model name.
+pub fn weapon_alt_hint<'a>(en: &'a str, pt_name: &'a str, pt: bool) -> &'a str {
+    let alt = if pt { en } else { pt_name };
+    let primary = if pt { pt_name } else { en };
+    if alt == primary {
+        return "";
+    }
+    if let (Some(p_pre), Some(a_pre)) = (primary.split_once(" ("), alt.split_once(" ("))
+        && p_pre.0.eq_ignore_ascii_case(a_pre.0)
+        && let Some(inner) = a_pre.1.strip_suffix(')')
+    {
+        return inner;
+    }
+    alt
+}
+
+/// Resolves a confirmed weapon from a PT-BR name, EN name, partial multi-word query, or `0x...` hash.
+pub fn find_confirmed_weapon(query: &str, pt: bool) -> Option<(u32, &'static str)> {
+    let q = fold_search(query.trim());
+    if q.is_empty() {
+        return None;
+    }
+    let pick = |&(h, en, pt_n): &(u32, &'static str, &'static str)| (h, if pt { pt_n } else { en });
+    // 1. Exact match on PT-BR name, EN name, or hex hash
+    if let Some(hit) = CONFIRMED_WEAPONS.iter().find(|&&(h, en, pt_n)| {
+        fold_search(en) == q || fold_search(pt_n) == q || format!("0x{h:08x}") == q
+    }) {
+        return Some(pick(hit));
+    }
+    // 2. Multi-word bilingual contains match
+    CONFIRMED_WEAPONS
         .iter()
-        .map(|&(h, name)| (h, name.to_string()))
+        .find(|&&(h, en, pt_n)| weapon_matches_query(h, en, pt_n, "", "", &q))
+        .map(pick)
+}
+
+pub fn weapon_catalog_list() -> Vec<(u32, String, String)> {
+    let mut out: Vec<(u32, String, String)> = CONFIRMED_WEAPONS
+        .iter()
+        .map(|&(h, en, pt)| (h, en.to_string(), pt.to_string()))
         .collect();
     out.sort_by(|a, b| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()));
     out
@@ -843,8 +931,7 @@ pub fn give_weapon_by_hash(g: &Game, weapon: u32, label: &str) -> String {
 }
 
 pub fn weapon_catalog_action(g: &Game, action: usize, name: &str) -> String {
-    let Some(path) = crate::log::beside("weapons.txt") else { return tr("Weapon catalog unavailable").into() };
-    let Ok(catalog) = std::fs::read_to_string(path) else { return tr("Weapon catalog unavailable").into() };
+    let Some(catalog) = crate::props::data_text("weapons.txt") else { return tr("Weapon catalog unavailable").into() };
     let entries: Vec<_> = catalog.lines().filter_map(|line| {
         let (hash, label) = line.split_once('|')?;
         Some((u32::from_str_radix(hash.trim().strip_prefix("0x")?, 16).ok()?, label.trim()))
@@ -854,7 +941,16 @@ pub fn weapon_catalog_action(g: &Game, action: usize, name: &str) -> String {
     }).unwrap_or(false);
 
     if action == 207 {
-        let Some(&(weapon, label)) = entries.iter().find(|(hash, label)| label.eq_ignore_ascii_case(name) || format!("0x{hash:08x}").eq_ignore_ascii_case(name)) else {
+        let pt = crate::lang::is_pt();
+        if let Some((weapon, label)) = find_confirmed_weapon(name, pt) {
+            return give_weapon_by_hash(g, weapon, label);
+        }
+        let qf = fold_search(name.trim());
+        let Some(&(weapon, label)) = entries.iter().find(|(hash, label)| {
+            label.eq_ignore_ascii_case(name)
+                || fold_search(label) == qf
+                || format!("0x{hash:08x}").eq_ignore_ascii_case(name)
+        }) else {
             return tr("Weapon not found").into();
         };
         return give_weapon_by_hash(g, weapon, label);
@@ -2058,7 +2154,7 @@ pub fn play_scenario(g: &Game, input: &str) -> String {
     let hex = |s: &str| u32::from_str_radix(s.trim().strip_prefix("0x")?, 16).ok();
     let parse = |s: &str| hex(s).or_else(|| (!s.trim().is_empty()).then(|| crate::garage::joaat(s.trim())));
     let hash = hex(query).or_else(|| {
-        let file = crate::log::beside("scenarios.txt").and_then(|p| std::fs::read_to_string(p).ok())?;
+        let file = crate::props::data_text("scenarios.txt")?;
         let mut hits = file.lines().filter(|line| !line.trim_start().starts_with('#')).filter_map(|line| {
             let (label, key) = line.split_once('|')?;
             (!query.is_empty() && label.to_lowercase().contains(&query.to_lowercase())).then_some((label.trim(), key.trim()))
@@ -2195,5 +2291,54 @@ mod tests {
         assert_eq!(kits.len(), 2);
         assert_eq!(kits[0].0, "my-kit");
         assert_eq!(kits[1].0, "other");
+    }
+
+    #[test]
+    fn bilingual_weapon_search_matches_pt_br_and_en() {
+        use super::{find_confirmed_weapon, weapon_alt_hint, weapon_matches_query};
+        // PT-BR queries (with and without accents)
+        let (h_pump_pt, lbl_pt) = find_confirmed_weapon("escopeta pump", true).unwrap();
+        let (h_pump_en, lbl_en) = find_confirmed_weapon("pump shotgun", false).unwrap();
+        assert_eq!(h_pump_pt, h_pump_en);
+        assert!(lbl_pt.contains("Escopeta Pump"));
+        assert!(lbl_en.contains("Pump Shotgun"));
+
+        assert_eq!(find_confirmed_weapon("faca de caca", true).map(|x| x.0), Some(0x6B99_2EEE));
+        assert_eq!(find_confirmed_weapon("hunting knife", false).map(|x| x.0), Some(0x6B99_2EEE));
+        assert_eq!(find_confirmed_weapon("revólver magnum", true).map(|x| x.0), Some(0x6390_0E61));
+        assert_eq!(find_confirmed_weapon("revolver magnum", true).map(|x| x.0), Some(0x6390_0E61));
+        assert_eq!(find_confirmed_weapon("lanca-foguetes", true).map(|x| x.0), Some(0x1FEF_3CBD));
+        assert_eq!(find_confirmed_weapon("rpg", false).map(|x| x.0), Some(0x1FEF_3CBD));
+        assert_eq!(find_confirmed_weapon("bomba adesiva", true).map(|x| x.0), Some(0x25EA_E03C));
+        assert_eq!(find_confirmed_weapon("sticky bomb", true).map(|x| x.0), Some(0x25EA_E03C));
+
+        // Category + bilingual token matching
+        assert!(weapon_matches_query(
+            0x5DD5_E66D,
+            "Kozlov KZ-59 (Assault Rifle)",
+            "Kozlov KZ-59 (Fuzil de Assalto)",
+            "Rifle",
+            "Fuzil",
+            "fuzil assalto"
+        ));
+        assert!(weapon_matches_query(
+            0x5DD5_E66D,
+            "Kozlov KZ-59 (Assault Rifle)",
+            "Kozlov KZ-59 (Fuzil de Assalto)",
+            "Rifle",
+            "Fuzil",
+            "assault rifle"
+        ));
+        // Compact alt hints avoid duplicating firearm model prefix
+        assert_eq!(
+            weapon_alt_hint("Kozlov KZ-59 (Assault Rifle)", "Kozlov KZ-59 (Fuzil de Assalto)", true),
+            "Assault Rifle"
+        );
+        assert_eq!(
+            weapon_alt_hint("Kozlov KZ-59 (Assault Rifle)", "Kozlov KZ-59 (Fuzil de Assalto)", false),
+            "Fuzil de Assalto"
+        );
+        assert_eq!(weapon_alt_hint("Hunting Knife", "Faca de Caça", true), "Hunting Knife");
+        assert_eq!(weapon_alt_hint("Hunting Knife", "Faca de Caça", false), "Faca de Caça");
     }
 }

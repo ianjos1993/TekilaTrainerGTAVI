@@ -1160,7 +1160,7 @@ fn slide_back(g: &Game, i: usize) -> String {
 }
 
 fn teleport_named(g: &Game, input: &str) -> String {
-    let Some(catalog) = crate::log::beside("locations.txt").and_then(|path| std::fs::read_to_string(path).ok()) else {
+    let Some(catalog) = crate::props::data_text("locations.txt") else {
         return tr("Place locations.txt in the Tekila Trainer settings folder").into();
     };
     let words: Vec<_> = input.split_whitespace().collect();
@@ -1805,7 +1805,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             142 => "No black bars at the top and bottom of the picture; off is the game's own",
             216 => "Tekila Trainer — based on worldsmith by worldsmithh (GPL-3.0)",
             234 => "Switches to the wide neon mouse dashboard with vehicle and weapon icons",
-            237 => "Left / Right cycles the seven vehicle dashboard styles; saved between runs",
+            237 => "Left / Right cycles fifteen vehicle dashboard styles; saved between runs",
             226..=228 => "Left / Right adjusts the level; press Apply changes to apply",
             229 => "Refills ammo for the weapons you already own",
             217 => "Mission assault rifle loadout with full ammo",
@@ -2136,7 +2136,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     200 => tr("Enter X Y Z separated by spaces, then press Enter"),
                     201 => tr("Enter the slot number followed by its name"),
                     204 => tr("Enter a location ID, name, district, region, or category"),
-                    207 => tr("Enter the exact weapon name"),
+                    207 => if crate::lang::is_pt() { "Digite o nome da arma (PT-BR ou EN)" } else { "Enter weapon name (PT-BR or EN)" },
                     208 | 209 => tr("Enter a name for the weapon set"),
                     211 => tr("Enter NPC number and freeze, unfreeze, flee, or attack"),
                     212 => tr("Enter a scenario name or hash, optionally prefixed by NPC number"),
@@ -2687,7 +2687,7 @@ fn speed_unit(cycle: bool) -> (&'static str, f32) {
     [("km/h", 1.0), ("mph", 1.0 / 1.609344), ("m/s", 1.0 / 3.6)][unit % 3]
 }
 
-fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u32>)> {
+fn render_gauge(client_h: i32, speed: f32, top: f32, preview: bool) -> Option<(i32, i32, Vec<u32>)> {
     static PEAK_KMH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let speed_kmh = speed.round() as u32;
     let peak = PEAK_KMH.fetch_max(speed_kmh, Ordering::Relaxed).max(speed_kmh);
@@ -2697,7 +2697,16 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         *n += (speed.clamp(0.0, top) - *n) * 0.3;
         *n
     };
-    let cl = crate::toggles::cluster();
+    let cl = if preview {
+        crate::toggles::ClusterState {
+            fuel: Some(0.72), infinite_fuel: false, rpm: Some(3200.0), max_rpm: 7000.0,
+            gear: 3, engine_health: 0.92, tank_health: 0.96, engine_on: true,
+            door_open: false, ind_left: false, ind_right: false, hazards: false,
+            lights_auto: true, lights_on: true, high_beam: false, nitrous: false,
+        }
+    } else {
+        crate::toggles::cluster()
+    };
     let redline_rpm = cl.max_rpm.clamp(4500.0, 14000.0);
     let rpm_top_k = ((redline_rpm / 1000.0).ceil() as i32).clamp(6, 12);
     let rpm_top = rpm_top_k as f32 * 1000.0;
@@ -2730,7 +2739,7 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
     let blink = (unsafe { GetTickCount64() } / 380) % 2 == 0;
     let pt = crate::lang::code().starts_with("pt");
 
-    if crate::speedo::style_idx() != 0 {
+    if !preview && crate::speedo::style_idx() != 0 {
         let (unit, unit_ratio) = speed_unit(false);
         let input = crate::speedo::SpeedoInput {
             client_h,
@@ -2846,13 +2855,13 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
             v += step * if top >= 320.0 { 2.0 } else { 1.0 };
         }
         let (unit, ratio) = speed_unit(false);
-        put(&format!("{:.0}", speed * ratio), cx, cy + r0 * 0.30, big);
+        put(&format!("{:.0}", speed * ratio), cx, cy + r0 * 0.36, big);
         if !cl.engine_on {
             put(if pt { "MOTOR OFF" } else { "ENG OFF" }, cx, cy - r0 * 0.32, tiny);
         } else {
             put(&format!("{} {:.0}", tr("Peak"), peak as f32 * ratio), cx, cy - r0 * 0.33, small);
         }
-        put(unit, cx, cy + r0 * 0.57, small);
+        put(unit, cx, cy + r0 * 0.63, small);
 
         // Smaller RPM Tachometer sub-dial labels + live RPM header + Gear badge
         let rpm_hdr = if cl.rpm.is_some() {
@@ -3367,6 +3376,10 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
     Some((w, total_h, px))
 }
 
+pub(crate) fn render_classic_preview(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
+    render_gauge(client_h, 86.0, 260.0, true)
+}
+
 static INTERACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static BLOCK_GRACE_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static GAME_HWND: AtomicUsize = AtomicUsize::new(0);
@@ -3378,9 +3391,11 @@ const WM_TEKILA_INPUT_SYNC: u32 = WM_APP + 0x54;
 const CLOSE_GRACE_MS: u64 = 250;
 
 pub(crate) fn modern_interactive() -> bool {
-    crate::game_focused()
-        && (INTERACTIVE.load(Ordering::Relaxed)
-            || (OPEN.load(Ordering::Relaxed) && crate::dashboard::MODERN_UI.load(Ordering::Relaxed)))
+    // The overlay lives in the game's process, so foreground-process checks cannot
+    // distinguish clicks on the trainer from clicks on the game. Its interactive
+    // state is the authoritative signal for suppressing game input.
+    INTERACTIVE.load(Ordering::Relaxed)
+        || (OPEN.load(Ordering::Relaxed) && crate::dashboard::MODERN_UI.load(Ordering::Relaxed))
 }
 
 pub(crate) fn block_game_input() -> bool {
@@ -3644,10 +3659,11 @@ unsafe fn draw(h: HWND, origin: POINT, client_w: i32, client_h: i32) {
         } else if let Some((t, keys)) = banner {
             render_prompt(client_h, &t, keys)
         } else {
-            gauge.and_then(|(v, top)| render_gauge(client_h, v, top)).map(|(w, hh, px)| (w, hh, Arc::new(px)))
+            gauge.and_then(|(v, top)| render_gauge(client_h, v, top, false)).map(|(w, hh, px)| (w, hh, Arc::new(px)))
         };
         let Some((w, hh, pixels)) = frame else { return };
-        let m = (client_h as f32 / 1080.0 * 48.0) as i32;
+        // Dock the HUD nearly flush with the bottom edge while retaining a tiny safe margin.
+        let m = (client_h as f32 / 1080.0 * 2.0).round() as i32;
         let dst = if modern {
             if let Some((px_x, px_y)) = crate::dashboard::panel_offset() {
                 POINT { x: px_x.clamp(origin.x, origin.x + (client_w - w).max(0)), y: px_y.clamp(origin.y, origin.y + (client_h - hh).max(0)) }
@@ -4193,7 +4209,7 @@ mod tests {
         let found: Vec<usize> = (0..300).filter(|&id| slider(id).is_some()).collect();
         assert_eq!(
             found,
-            vec![12, 31, 41, 42, 43, 46, 52, 55, 56, 64, 66, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228],
+            vec![12, 31, 41, 42, 43, 46, 52, 55, 56, 64, 66, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228, 237],
             "update this test whenever adding/removing a slider so both + and - are verified"
         );
         // Verify pure-state sliders work in both directions via slide_back and forward actions.
@@ -4201,7 +4217,7 @@ mod tests {
             base: 0,
             build: &crate::build::BUILDS[0],
         };
-        for id in [42, 43, 46, 55, 56, 64, 66, 98, 99, 105, 106, 143] {
+        for id in [42, 43, 46, 55, 56, 64, 66, 98, 99, 105, 106, 143, 237] {
             if id == 64 {
                 // Quick pick starts unset (0) and wraps 1..=N once selected.
                 let _ = slide_from_dash(&dummy, id, true);

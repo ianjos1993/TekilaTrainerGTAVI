@@ -14,8 +14,8 @@ pub fn dev() -> bool {
 }
 
 pub fn init(dir: PathBuf) {
-    let _ = DEV.set(dir.join("unbk-trainer.dev").exists() || dir.join("worldsmith.dev").exists());
-    let path = dir.join("unbk-trainer.log");
+    let _ = DEV.set(dir.join("tekila-trainer.dev").exists() || dir.join("unbk-trainer.dev").exists() || dir.join("worldsmith.dev").exists());
+    let path = dir.join("tekila-trainer.log");
     if !dev() && std::fs::metadata(&path).is_ok_and(|m| m.len() > RELEASE_CAP) {
         let _ = std::fs::remove_file(&path);
     }

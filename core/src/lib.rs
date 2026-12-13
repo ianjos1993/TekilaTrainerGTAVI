@@ -90,6 +90,7 @@ pub unsafe extern "C" fn ws_start(dir: *const u16) -> i32 {
     let len = (0..).take_while(|&i| unsafe { *dir.add(i) } != 0).count();
     let dir = PathBuf::from(String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(dir, len) }));
     log::init(dir);
+    props::materialize_embedded();
     STOP.store(false, Ordering::Relaxed);
     *WORKER.lock().unwrap() = Some(std::thread::spawn(run));
     1

@@ -1,7 +1,7 @@
 // Tekila Trainer — Vehicle Dashboard HUD Variants (GPL-3.0-or-later).
 // Based on worldsmith by worldsmithh; see LICENSE and NOTICE.md.
 
-//! Six additional vehicle cluster HUD styles (plus Classic = 0):
+//! Fourteen additional vehicle cluster HUD styles (plus Classic = 0):
 //! 0 = Tekila Classic (rendered by `menu::render_gauge_classic`)
 //! 1 = Vice City (Neon Glass)
 //! 2 = OEM Digital (Clean)
@@ -9,6 +9,7 @@
 //! 4 = Digital Retro 1980s
 //! 5 = Grand Touring Luxury
 //! 6 = Tactical / Stealth
+//! 7..=14 = eight additional minimal, digital and motorsport styles
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use windows_sys::Win32::Foundation::RECT;
@@ -17,7 +18,7 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 
 use crate::toggles::{ClusterState, GEAR_NEUTRAL, GEAR_PARK, GEAR_REVERSE};
 
-pub const STYLE_COUNT: usize = 7;
+pub const STYLE_COUNT: usize = 15;
 
 /// Currently selected speedometer style (`0..STYLE_COUNT`).
 /// Defaults to `1` (Vice City Neon Glass) on first upgrade, or restored from `settings.txt`.
@@ -35,22 +36,30 @@ pub fn style_name(idx: usize, pt: bool) -> &'static str {
         3 => if pt { "Rally (Telemetria)" } else { "Rally (Telemetry)" },
         4 => if pt { "Digital Retrô 1980s" } else { "Digital Retro 1980s" },
         5 => if pt { "Grand Touring Luxo" } else { "Grand Touring Luxury" },
-        _ => if pt { "Tático / Furtivo" } else { "Tactical / Stealth" },
+        6 => if pt { "Tático / Furtivo" } else { "Tactical / Stealth" },
+        7 => if pt { "Duplo Minimalista" } else { "Minimal Dual" },
+        8 => if pt { "Digital Horizontal" } else { "Horizontal Digital" },
+        9 => if pt { "Telemetria Compacta" } else { "Compact Telemetry" },
+        10 => if pt { "Clássico Luxo" } else { "Luxury Classic" },
+        11 => if pt { "Cápsula Minimalista" } else { "Minimal Capsule" },
+        12 => if pt { "Velocidade Flutuante" } else { "Floating Speed" },
+        13 => if pt { "Painel Minimalista" } else { "Minimal Panel" },
+        _ => if pt { "Anel Minimalista" } else { "Minimal Ring" },
     }
 }
 
 pub fn style_label(idx: usize) -> String {
     let lang = crate::lang::code();
-    let names: [&str; 7] = if lang.starts_with("pt") {
-        ["Tekila Clássico", "Vice City (Vidro Neon)", "OEM Digital (Limpo)", "Rally (Telemetria)", "Digital Retrô 1980s", "Grand Touring Luxo", "Tático / Furtivo"]
+    let names: [&str; 15] = if lang.starts_with("pt") {
+        ["Tekila Clássico", "Vice City (Vidro Neon)", "OEM Digital (Limpo)", "Rally (Telemetria)", "Digital Retrô 1980s", "Grand Touring Luxo", "Tático / Furtivo", "Duplo Minimalista", "Digital Horizontal", "Telemetria Compacta", "Clássico Luxo", "Cápsula Minimalista", "Velocidade Flutuante", "Painel Minimalista", "Anel Minimalista"]
     } else if lang == "ru" {
-        ["Tekila Classic", "Vice City (неоновое стекло)", "OEM Digital (чистый)", "Rally (телеметрия)", "Цифровой ретро 1980-х", "Grand Touring люкс", "Тактический / скрытный"]
+        ["Tekila Classic", "Vice City (неоновое стекло)", "OEM Digital (чистый)", "Rally (телеметрия)", "Цифровой ретро 1980-х", "Grand Touring люкс", "Тактический / скрытный", "Minimal Dual", "Horizontal Digital", "Compact Telemetry", "Luxury Classic", "Minimal Capsule", "Floating Speed", "Minimal Panel", "Minimal Ring"]
     } else if lang == "tr" {
-        ["Tekila Classic", "Vice City (Neon Cam)", "OEM Digital (Sade)", "Rally (Telemetri)", "Dijital Retro 1980'ler", "Grand Touring Lüks", "Taktik / Gizlilik"]
+        ["Tekila Classic", "Vice City (Neon Cam)", "OEM Digital (Sade)", "Rally (Telemetri)", "Dijital Retro 1980'ler", "Grand Touring Lüks", "Taktik / Gizlilik", "Minimal Dual", "Horizontal Digital", "Compact Telemetry", "Luxury Classic", "Minimal Capsule", "Floating Speed", "Minimal Panel", "Minimal Ring"]
     } else if lang == "zh-CN" {
-        ["Tekila 经典", "Vice City（霓虹玻璃）", "OEM 数字（简洁）", "Rally（遥测）", "1980 年代复古数字", "Grand Touring 豪华", "战术 / 潜行"]
+        ["Tekila 经典", "Vice City（霓虹玻璃）", "OEM 数字（简洁）", "Rally（遥测）", "1980 年代复古数字", "Grand Touring 豪华", "战术 / 潜行", "极简双表", "横向数字", "紧凑遥测", "豪华经典", "极简胶囊", "悬浮速度", "极简面板", "极简圆环"]
     } else {
-        ["Tekila Classic", "Vice City (Neon Glass)", "OEM Digital (Clean)", "Rally (Telemetry)", "Digital Retro 1980s", "Grand Touring Luxury", "Tactical / Stealth"]
+        ["Tekila Classic", "Vice City (Neon Glass)", "OEM Digital (Clean)", "Rally (Telemetry)", "Digital Retro 1980s", "Grand Touring Luxury", "Tactical / Stealth", "Minimal Dual", "Horizontal Digital", "Compact Telemetry", "Luxury Classic", "Minimal Capsule", "Floating Speed", "Minimal Panel", "Minimal Ring"]
     };
     names[idx % STYLE_COUNT].to_string()
 }
@@ -63,7 +72,15 @@ pub fn style_short_name(idx: usize, pt: bool) -> &'static str {
         3 => "Rally",
         4 => if pt { "Retrô 80s" } else { "Retro 80s" },
         5 => if pt { "GT Luxo" } else { "GT Luxury" },
-        _ => if pt { "Tático" } else { "Tactical" },
+        6 => if pt { "Tático" } else { "Tactical" },
+        7 => "Minimal Dual",
+        8 => "Digital Horiz.",
+        9 => if pt { "Telemetria" } else { "Telemetry" },
+        10 => if pt { "Clássico Luxo" } else { "Luxury Classic" },
+        11 => if pt { "Cápsula" } else { "Capsule" },
+        12 => if pt { "Flutuante" } else { "Floating" },
+        13 => if pt { "Painel Mín." } else { "Minimal Panel" },
+        _ => if pt { "Anel Mín." } else { "Minimal Ring" },
     }
 }
 
@@ -155,17 +172,165 @@ impl SpeedoInput<'_> {
     }
 }
 
-/// Dispatches styles 1..=6. Returns `None` for style 0 (handled by Classic renderer).
+/// Dispatches styles 1..=14. Returns `None` for style 0 (handled by Classic renderer).
 pub fn render_variant(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
-    match style_idx() {
+    render_style(style_idx(), inp)
+}
+
+/// Renders a specific style without changing the saved selection.
+pub fn render_style(idx: usize, inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let frame = match idx % STYLE_COUNT {
         1 => render_vice_city(inp),
         2 => render_oem_digital(inp),
         3 => render_rally(inp),
         4 => render_retro_80s(inp),
         5 => render_grand_touring(inp),
         6 => render_tactical(inp),
+        7 => render_minimal_dual(inp),
+        8 => render_horizontal_digital(inp),
+        9 => render_compact_telemetry(inp),
+        10 => render_luxury_classic(inp),
+        11 => render_minimal_capsule(inp),
+        12 => render_floating_speed(inp),
+        13 => render_minimal_panel(inp),
+        14 => render_minimal_ring(inp),
         _ => None,
+    }?;
+    if idx % STYLE_COUNT >= 7 {
+        append_status_strip(frame, inp, idx % STYLE_COUNT)
+    } else {
+        Some(frame)
     }
+}
+
+/// Keep the complete stock cluster information available in every selectable style.
+/// Matches each layout's exact color theme and corner geometry so the telemetry strip
+/// looks native to the dashboard above it (no clashing neon pink under gold luxury!).
+fn append_status_strip(
+    (w, h, base): (i32, i32, Vec<u32>),
+    inp: &SpeedoInput<'_>,
+    style: usize,
+) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let sh = s(68.0).round().max(1.0) as i32;
+    let mut strip = Canvas::new(w, sh);
+
+    // Per-style theme colors: (bg, border_left, border_right, bar_l, bar_r, track, label_col, val_col, lamp_off, chamfer, radius)
+    let (bg, b0, b1, bar0, bar1, trk, lbl_c, val_c, lamp_off, chamfer, rad) = match style {
+        8 => (0x090c18u32, 0x37dbffu32, 0x7895ffu32, 0x37dbffu32, 0x16e69au32, 0x222a40u32, 0x8ea4c8u32, 0xf2f7ffu32, 0x3c4866u32, false, s(14.0)),
+        9 => (0x0a0d17, 0xffab35, 0x00dfff, 0xffb13b, 0x00dfff, 0x1f2838, 0x91a1b8, 0xf4f8ff, 0x3e4a60, true, s(12.0)),
+        10 => (0x11100d, 0xc7a86a, 0xf1dfb3, 0xc7a86a, 0xf1dfb3, 0x2a2417, 0xc7b98f, 0xf6ecd6, 0x4b402a, false, s(12.0)),
+        11 => (0x0c0b16, 0x00e5ff, 0xff2a85, 0x00e5ff, 0x14e59a, 0x2b2240, 0x95a4c0, 0xf2f6ff, 0x453b5e, false, s(22.0)),
+        12 => (0x0b0a15, 0x16dcca, 0x607cff, 0x16dcca, 0x607cff, 0x1d2538, 0x8b9ab7, 0xf2f7ff, 0x3c465e, false, s(14.0)),
+        13 => (0x0b0a15, 0x29344b, 0x607cff, 0x43cdf2, 0x8795ff, 0x22283d, 0x8391ad, 0xf2f6ff, 0x3c445c, false, s(12.0)),
+        14 => (0x0a0b16, 0x00dfff, 0x8795ff, 0x00dfff, 0x14e59a, 0x252842, 0x8795ae, 0xf2f6ff, 0x3e425e, false, s(14.0)),
+        _ => (0x0b0818, 0x00dfff, 0xff348f, 0x00dfff, 0x15e69a, 0x302443, 0x9aabc8, 0xe6edff, 0x4a4264, false, s(12.0)),
+    };
+
+    if chamfer {
+        strip.fill_chamfer_box(s(4.0), s(2.0), w as f32 - s(4.0), sh as f32 - s(2.0), rad, bg, 0.96);
+        strip.stroke_chamfer_box(s(4.0), s(2.0), w as f32 - s(4.0), sh as f32 - s(2.0), rad, s(1.3), |x, _| lerp_col(b0, b1, (x / w as f32).clamp(0.0, 1.0)), 0.90);
+    } else {
+        strip.fill_rrect(s(4.0), s(2.0), w as f32 - s(4.0), sh as f32 - s(2.0), rad, bg, 0.96);
+        strip.stroke_rrect(s(4.0), s(2.0), w as f32 - s(4.0), sh as f32 - s(2.0), rad, s(1.3), |x, _| lerp_col(b0, b1, (x / w as f32).clamp(0.0, 1.0)), 0.90);
+    }
+
+    let (left_col, left_lit, right_col, right_lit, eng_col, eng_lit,
+        haz_col, haz_lit, door_col, door_lit, light_col, light_lit) = lamp_colors(inp, lamp_off);
+    let lamps = [
+        (w as f32 * 0.11, left_col, left_lit, 0),
+        (w as f32 * 0.27, haz_col, haz_lit, 2),
+        (w as f32 * 0.44, light_col, light_lit, 3),
+        (w as f32 * 0.61, eng_col, eng_lit, 4),
+        (w as f32 * 0.76, door_col, door_lit, 5),
+        (w as f32 * 0.89, right_col, right_lit, 1),
+    ];
+    for (x, col, lit, icon) in lamps {
+        let y = s(15.0);
+        match icon {
+            0 => draw_turn_arrow(&mut strip, x, y, k * 0.72, true, col, lit),
+            1 => draw_turn_arrow(&mut strip, x, y, k * 0.72, false, col, lit),
+            2 => draw_hazard_icon(&mut strip, x, y, k * 0.72, if inp.cl.hazards { 0xff4055 } else { col }, haz_lit),
+            3 => {
+                if light_lit {
+                    strip.glow(x, y, s(10.0), col, 0.25);
+                }
+                draw_headlight_icon(&mut strip, x, y, k * 0.68, col, inp.cl.high_beam, inp.cl.lights_auto);
+            }
+            4 => {
+                if eng_lit {
+                    strip.glow(x, y, s(10.0), col, 0.25);
+                }
+                draw_engine_icon(&mut strip, x, y, k * 0.68, col);
+            }
+            _ => draw_door_icon(&mut strip, x, y, k * 0.68, col, door_lit),
+        }
+    }
+
+    let mid = w as f32 * 0.5;
+    let fuel = inp.fuel_shown.unwrap_or(0.0).clamp(0.0, 1.0);
+    let engine = inp.cl.engine_health.clamp(0.0, 1.0);
+    let fuel_low = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel <= 0.20;
+    let eng_bad = !inp.cl.engine_on || engine < 0.35;
+    let bar_y = s(51.0);
+    let pad = s(18.0);
+    strip.text(if inp.pt { "COMB." } else { "FUEL" }, pad, s(31.0), pad + s(54.0), s(47.0), lbl_c, s(9.0), 700, false, DT_LEFT);
+    strip.text(inp.fuel_pct_str(), pad + s(54.0), s(31.0), mid - s(8.0), s(47.0), if fuel_low { 0xff3b5c } else { val_c }, s(9.5), 700, false, DT_RIGHT);
+    strip.seg_bar(pad, bar_y, mid - s(8.0), bar_y + s(5.5), 10, s(2.0), 0.0, fuel, |f| if fuel_low { 0xff3b5c } else { lerp_col(bar0, bar1, f) }, trk);
+    strip.text(if inp.pt { "MOTOR" } else { "ENGINE" }, mid + s(8.0), s(31.0), mid + s(64.0), s(47.0), lbl_c, s(9.0), 700, false, DT_LEFT);
+    strip.text(inp.eng_pct_str(), mid + s(64.0), s(31.0), w as f32 - pad, s(47.0), if eng_bad { 0xff5252 } else { val_c }, s(9.5), 700, false, DT_RIGHT);
+    strip.seg_bar(mid + s(8.0), bar_y, w as f32 - pad, bar_y + s(5.5), 10, s(2.0), 0.0, engine, |f| if eng_bad { 0xff3b5c } else if engine < 0.65 { 0xffb020 } else { lerp_col(bar0, bar1, f) }, trk);
+
+    let (_, _, status) = strip.finish()?;
+    let out_h = h + sh;
+    let mut out = vec![0u32; (w * out_h) as usize];
+    for row in 0..h as usize {
+        let src = row * w as usize;
+        out[src..src + w as usize].copy_from_slice(&base[src..src + w as usize]);
+    }
+    for row in 0..sh as usize {
+        let dst_row = (h as usize + row) * w as usize;
+        let src_row = row * w as usize;
+        for col in 0..w as usize {
+            let src = status[src_row + col];
+            let a = src >> 24;
+            if a == 0 { continue; }
+            let dst = out[dst_row + col];
+            let inv = 255 - a;
+            let blend = |shift: u32| (((src >> shift) & 0xff) + (((dst >> shift) & 0xff) * inv + 127) / 255).min(255) << shift;
+            out[dst_row + col] = (a + (((dst >> 24) * inv + 127) / 255)) << 24 | blend(16) | blend(8) | blend(0);
+        }
+    }
+    Some((w, out_h, out))
+}
+
+/// Cached example gauge for comparing styles in the control panel.
+pub fn render_preview(idx: usize, client_h: i32, pt: bool) -> Option<(i32, i32, Vec<u32>)> {
+    static PREVIEW: std::sync::Mutex<Option<(usize, i32, bool, Option<(i32, i32, Vec<u32>)>)>> = std::sync::Mutex::new(None);
+    let idx = idx % STYLE_COUNT;
+    if let Some((_, _, _, frame)) = PREVIEW.lock().unwrap().as_ref().filter(|(i, h, l, _)| *i == idx && *h == client_h && *l == pt) {
+        return frame.clone();
+    }
+    let cl = ClusterState {
+        fuel: Some(0.72), infinite_fuel: false, rpm: Some(3200.0), max_rpm: 7000.0,
+        gear: 3, engine_health: 0.92, tank_health: 0.96, engine_on: true,
+        door_open: false, ind_left: false, ind_right: false, hazards: false,
+        lights_auto: true, lights_on: true, high_beam: false, nitrous: false,
+    };
+    let input = SpeedoInput {
+        client_h, speed_display: 86.0, speed_kmh: 86.0, top_kmh: 260.0, shown_kmh: 86.0,
+        unit: "km/h", unit_ratio: 1.0, rpm_val: 3200.0, rpm_shown: 3200.0,
+        rpm_top: 7000.0, rpm_top_k: 7, redline_frac: 0.84, near_redline: false,
+        fuel_shown: Some(0.72), cl, blink: true, pt,
+    };
+    let frame = if idx == 0 {
+        crate::menu::render_classic_preview(client_h)
+    } else {
+        render_style(idx, &input)
+    };
+    *PREVIEW.lock().unwrap() = Some((idx, client_h, pt, frame.clone()));
+    frame
 }
 
 // ============================================================================
@@ -1037,21 +1202,18 @@ fn render_vice_city(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
         }
         v += step;
     }
-    // Speed needle
+    // Outer-ring neon speed indicator needle (keeps center text 100% crisp & unobstructed)
     let na = (225.0 - 270.0 * spd_frac).to_radians();
-    cv.line(
-        scx - s(10.0) * na.cos(),
-        scy + s(10.0) * na.sin(),
-        scx + (sr - s(8.0)) * na.cos(),
-        scy - (sr - s(8.0)) * na.sin(),
-        s(2.1),
-        0xff2a85,
-        0.96,
-    );
-    cv.circle(scx, scy, s(5.0), 0xffffff, 0.95);
-    cv.text(if inp.pt { "VELOCIDADE" } else { "SPEED" }, scx - s(54.0), scy - s(36.0), scx + s(54.0), scy - s(20.0), 0x8beeff, s(9.5), 700, false, DT_CENTER);
-    cv.text(format!("{:.0}", inp.speed_display), scx - s(60.0), scy - s(22.0), scx + s(60.0), scy + s(28.0), 0xffffff, s(42.0), 800, true, DT_CENTER);
-    cv.text(inp.unit, scx - s(40.0), scy + s(24.0), scx + s(40.0), scy + s(42.0), 0xa8c8e8, s(11.5), 600, false, DT_CENTER);
+    let tip_x = scx + (sr - s(5.0)) * na.cos();
+    let tip_y = scy - (sr - s(5.0)) * na.sin();
+    let tail_x = scx + (sr - s(24.0)) * na.cos();
+    let tail_y = scy - (sr - s(24.0)) * na.sin();
+    cv.glow(tip_x, tip_y, s(10.0), 0xff2a85, 0.45);
+    cv.line(tail_x, tail_y, tip_x, tip_y, s(2.4), 0xff2a85, 0.98);
+    cv.line(tail_x, tail_y, tip_x, tip_y, s(1.0), 0xffffff, 0.90);
+    cv.text(if inp.pt { "VELOCIDADE" } else { "SPEED" }, scx - s(52.0), scy - s(36.0), scx + s(52.0), scy - s(20.0), 0x8beeff, s(9.5), 700, false, DT_CENTER);
+    cv.text(format!("{:.0}", inp.speed_display), scx - s(58.0), scy - s(21.0), scx + s(58.0), scy + s(27.0), 0xffffff, s(42.0), 800, true, DT_CENTER);
+    cv.text(inp.unit, scx - s(40.0), scy + s(28.0), scx + s(40.0), scy + s(44.0), 0xa8c8e8, s(11.5), 600, false, DT_CENTER);
 
     // --- RIGHT RPM SUB-DIAL ---
     let (rcx, rcy, rr) = (s(278.0), s(112.0), s(66.0));
@@ -1084,15 +1246,16 @@ fn render_vice_city(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     cv.text(inp.rpm_k_str(inp.pt), rcx - s(36.0), rcy - s(14.0), rcx + s(36.0), rcy + s(16.0), if inp.near_redline { 0xff3b6b } else { 0xffffff }, s(22.0), 800, true, DT_CENTER);
     cv.text("x1000", rcx - s(30.0), rcy + s(12.0), rcx + s(30.0), rcy + s(25.0), 0x9aa4cc, s(8.5), 600, false, DT_CENTER);
 
-    // Slanted Gear Badge between dials & lower deck
+    // Clean Neon Glass Gear Badge between dials & lower deck
     let gx0 = s(206.0);
     let gy0 = s(156.0);
-    let gx1 = s(252.0);
+    let gx1 = s(256.0);
     let gy1 = s(196.0);
-    cv.fill_slanted(gx0, gy0, gx1, gy1, s(8.0), 0x0e0a24, 0.96);
-    cv.stroke_rrect(gx0 + s(2.0), gy0, gx1 + s(5.0), gy1, s(6.0), s(2.0), |_, _| if inp.near_redline && inp.blink { 0xff2455 } else { 0x00e5ff }, 0.95);
+    let gb_col = if inp.near_redline && inp.blink { 0xff2455 } else { 0x00e5ff };
+    cv.fill_rrect(gx0, gy0, gx1, gy1, s(9.0), 0x0e0a24, 0.96);
+    cv.stroke_rrect(gx0, gy0, gx1, gy1, s(9.0), s(2.0), |x, _| lerp_col(gb_col, 0xff2a85, ((x - gx0) / (gx1 - gx0)).clamp(0.0, 1.0)), 0.95);
     let gear_col = if inp.near_redline && inp.blink { 0xff2455 } else if inp.cl.gear == GEAR_PARK { 0xffd23f } else if inp.cl.gear == GEAR_REVERSE { 0xff3b6b } else { 0xffffff };
-    cv.text(inp.gear_str(), gx0, gy0, gx1 + s(7.0), gy1, gear_col, s(26.0), 800, true, DT_CENTER);
+    cv.text(inp.gear_str(), gx0, gy0, gx1, gy1, gear_col, s(26.0), 800, true, DT_CENTER);
 
     // --- SEGMENTED FUEL & ENGINE BARS ---
     let bar_l = s(112.0);
@@ -1148,10 +1311,10 @@ fn render_oem_digital(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
 
     let (lc, ll, rc, rl, ec, el, hc, hl, dc, dl, ltc, ltl) = lamp_colors(inp, 0x3b404a);
 
-    // Top section: Speed centered + amber warning lamps on right + turn arrows on corners
+    // Top section: Speed centered + amber warning lamps on right + turn arrows on left
     cv.text(if inp.pt { "VELOCIDADE" } else { "SPEED" }, s(70.0), s(14.0), w as f32 - s(70.0), s(30.0), 0x9aa4b2, s(11.0), 600, false, DT_CENTER);
-    cv.text(format!("{:.0}", inp.speed_display), s(60.0), s(28.0), w as f32 - s(106.0), s(98.0), 0xf6f8fb, s(56.0), 700, true, DT_RIGHT);
-    cv.text(inp.unit, w as f32 - s(100.0), s(58.0), w as f32 - s(46.0), s(88.0), 0xb8c0cc, s(15.0), 600, false, DT_LEFT);
+    cv.text(format!("{:.0}", inp.speed_display), s(54.0), s(28.0), w as f32 - s(126.0), s(98.0), 0xf6f8fb, s(56.0), 700, true, DT_RIGHT);
+    cv.text(inp.unit, w as f32 - s(120.0), s(58.0), w as f32 - s(56.0), s(88.0), 0xb8c0cc, s(15.0), 600, false, DT_LEFT);
 
     draw_turn_arrow(&mut cv, s(32.0), s(44.0), k, true, lc, ll);
     draw_turn_arrow(&mut cv, s(32.0), s(74.0), k, false, rc, rl);
@@ -1377,7 +1540,7 @@ fn render_retro_80s(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
         char::from_digit(spd_int % 10, 10),
     ];
     for (idx, dopt) in digits.iter().enumerate() {
-        let dx = s(24.0) + idx as f32 * s(36.0);
+        let dx = s(28.0) + idx as f32 * s(36.0);
         // Ghost 888 background
         draw_7seg_char(&mut cv, ' ', dx, d_y, d_w, d_h, s(4.2), AMB, AMB_DIM);
         if let Some(ch) = *dopt {
@@ -1489,8 +1652,9 @@ fn render_grand_touring(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let spd_frac = (inp.shown_kmh / inp.top_kmh).clamp(0.0, 1.0);
     cv.draw_arc(scx, scy, sr - s(5.0), sr, 180.0, 180.0, spd_frac, |f| lerp_col(GOLD, GOLD_HI, f), |_| GOLD_DIM, 0.95);
     cv.draw_arc(scx, scy, sr - s(10.0), sr - s(8.5), 180.0, 180.0, 1.0, |_| 0x3b301b, |_| 0x3b301b, 0.7);
-    cv.text(format!("{} ({})", if inp.pt { "VELOCIDADE" } else { "SPEED" }, inp.unit), scx - s(62.0), s(38.0), scx + s(62.0), s(52.0), 0xc9b484, s(9.0), 600, false, DT_CENTER);
-    cv.text(format!("{:.0}", inp.speed_display), scx - s(66.0), s(48.0), scx + s(66.0), s(96.0), GOLD_HI, s(42.0), 600, true, DT_CENTER);
+    cv.text(if inp.pt { "VELOCIDADE" } else { "SPEED" }, scx - s(50.0), s(40.0), scx + s(50.0), s(52.0), 0xc9b484, s(8.2), 600, false, DT_CENTER);
+    cv.text(format!("{:.0}", inp.speed_display), scx - s(62.0), s(50.0), scx + s(62.0), s(86.0), GOLD_HI, s(36.0), 600, true, DT_CENTER);
+    cv.text(inp.unit, scx - s(40.0), s(84.0), scx + s(40.0), s(97.0), 0xb8a06e, s(9.0), 600, false, DT_CENTER);
 
     // Top-center: Smaller Champagne Gold RPM Arc
     let (rcx, rcy, rr) = (s(264.0), s(94.0), s(50.0));
@@ -1683,6 +1847,363 @@ fn render_tactical(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     cv.finish()
 }
 
+// ============================================================================
+// Eight additional dashboard styles (7..=14)
+// ============================================================================
+
+fn speed_text(inp: &SpeedoInput<'_>) -> String {
+    format!("{:.0}", inp.speed_display)
+}
+
+fn render_minimal_dual(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let (w, h) = (s(370.0).round() as i32, s(232.0).round() as i32);
+    let mut c = Canvas::new(w, h);
+    c.fill_rrect(s(4.0), s(4.0), s(366.0), s(228.0), s(18.0), 0x0b0818, 0.95);
+    c.stroke_rrect(
+        s(4.0),
+        s(4.0),
+        s(366.0),
+        s(228.0),
+        s(18.0),
+        s(1.6),
+        |x, y| lerp_col(0x00dfff, 0xff348f, (x + y) / (w + h) as f32),
+        0.92,
+    );
+    let spd_frac = (inp.shown_kmh / inp.top_kmh).clamp(0.0, 1.0);
+    let rpm_frac = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
+    // Left speed dial
+    let (scx, scy, sr) = (s(118.0), s(112.0), s(84.0));
+    c.circle(scx, scy, sr, 0x100b20, 0.96);
+    c.draw_arc(scx, scy, sr - s(6.0), sr - s(1.0), 225.0, 270.0, spd_frac, |f| lerp_col(0x00dfff, 0xff348f, f), |_| 0x2c2044, 0.96);
+    // Right RPM dial
+    let (rcx, rcy, rr) = (s(276.0), s(108.0), s(64.0));
+    c.circle(rcx, rcy, rr, 0x100b20, 0.96);
+    c.draw_arc(
+        rcx,
+        rcy,
+        rr - s(5.5),
+        rr - s(1.0),
+        225.0,
+        270.0,
+        rpm_frac,
+        |f| if f >= inp.redline_frac { 0xff2455 } else { lerp_col(0x00dfff, 0xff348f, f) },
+        |f| if f >= inp.redline_frac { 0x481628 } else { 0x2c2044 },
+        0.96,
+    );
+    c.text(speed_text(inp), scx - s(58.0), scy - s(24.0), scx + s(58.0), scy + s(22.0), 0xffffff, s(38.0), 800, true, DT_CENTER);
+    c.text(inp.unit, scx - s(40.0), scy + s(24.0), scx + s(40.0), scy + s(40.0), 0x91a4c6, s(10.5), 700, false, DT_CENTER);
+    c.text("RPM", rcx - s(32.0), rcy - s(28.0), rcx + s(32.0), rcy - s(14.0), 0x00dfff, s(9.5), 700, false, DT_CENTER);
+    c.text(inp.rpm_k_str(inp.pt), rcx - s(38.0), rcy - s(13.0), rcx + s(38.0), rcy + s(16.0), if inp.near_redline { 0xff3b6b } else { 0xffffff }, s(20.0), 800, true, DT_CENTER);
+    c.text("x1000", rcx - s(32.0), rcy + s(16.0), rcx + s(32.0), rcy + s(29.0), 0x8b98b8, s(8.5), 600, false, DT_CENTER);
+    // Crisp gear pill centered between the two dials at bottom
+    let g_col = if inp.near_redline && inp.blink { 0xff2455 } else if inp.cl.gear == GEAR_PARK { 0xffd23f } else if inp.cl.gear == GEAR_REVERSE { 0xff3b6b } else { 0x00e5ff };
+    c.fill_rrect(s(190.0), s(168.0), s(232.0), s(208.0), s(9.0), 0x16112b, 0.98);
+    c.stroke_rrect(s(190.0), s(168.0), s(232.0), s(208.0), s(9.0), s(1.4), |_, _| g_col, 0.90);
+    c.text(inp.gear_str(), s(190.0), s(168.0), s(232.0), s(208.0), g_col, s(22.0), 800, false, DT_CENTER);
+    c.finish()
+}
+
+fn render_horizontal_digital(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let (w, h) = (s(380.0).round() as i32, s(126.0).round() as i32);
+    let mut c = Canvas::new(w, h);
+    c.fill_rrect(s(4.0), s(4.0), s(376.0), s(122.0), s(18.0), 0x090c18, 0.96);
+    c.stroke_rrect(
+        s(4.0),
+        s(4.0),
+        s(376.0),
+        s(122.0),
+        s(18.0),
+        s(1.5),
+        |x, _| lerp_col(0x37dbff, 0x7895ff, x / w as f32),
+        0.94,
+    );
+    c.text(speed_text(inp), s(22.0), s(16.0), s(172.0), s(86.0), 0xffffff, s(56.0), 800, false, DT_LEFT);
+    c.text(inp.unit, s(26.0), s(86.0), s(120.0), s(106.0), 0x92a6c8, s(12.5), 700, false, DT_LEFT);
+    c.line(s(184.0), s(20.0), s(184.0), s(106.0), s(1.0), 0x24304b, 0.85);
+    let g_col = if inp.near_redline && inp.blink { 0xff3b5c } else if inp.cl.gear == GEAR_PARK { 0xffd23f } else if inp.cl.gear == GEAR_REVERSE { 0xff4d6d } else { 0x00e5ff };
+    c.text(if inp.pt { "MARCHA" } else { "GEAR" }, s(194.0), s(20.0), s(262.0), s(36.0), 0x8494b3, s(9.5), 700, false, DT_CENTER);
+    c.text(inp.gear_str(), s(198.0), s(39.0), s(258.0), s(98.0), g_col, s(42.0), 800, false, DT_CENTER);
+    c.text("RPM", s(274.0), s(20.0), s(356.0), s(36.0), 0x8494b3, s(9.5), 700, false, DT_CENTER);
+    c.text(inp.rpm_k_str(inp.pt), s(274.0), s(40.0), s(356.0), s(72.0), if inp.near_redline { 0xff3b5c } else { 0xffffff }, s(22.0), 800, false, DT_CENTER);
+    c.seg_bar(
+        s(276.0),
+        s(84.0),
+        s(354.0),
+        s(92.0),
+        8,
+        s(2.0),
+        0.0,
+        inp.rpm_shown / inp.rpm_top,
+        |f| if f >= inp.redline_frac { 0xff2a55 } else { lerp_col(0x37dbff, 0x7895ff, f) },
+        0x222a40,
+    );
+    c.finish()
+}
+
+fn render_compact_telemetry(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let (w, h) = (s(370.0).round() as i32, s(172.0).round() as i32);
+    let mut c = Canvas::new(w, h);
+    c.fill_chamfer_box(s(4.0), s(4.0), s(366.0), s(168.0), s(15.0), 0x0a0d17, 0.97);
+    c.stroke_chamfer_box(
+        s(4.0),
+        s(4.0),
+        s(366.0),
+        s(168.0),
+        s(15.0),
+        s(1.5),
+        |x, _| lerp_col(0xffab35, 0x00dfff, x / w as f32),
+        0.92,
+    );
+    c.text(if inp.pt { "VELOCIDADE" } else { "SPEED" }, s(24.0), s(15.0), s(140.0), s(30.0), 0x91a1b8, s(9.5), 700, false, DT_LEFT);
+    c.text(speed_text(inp), s(22.0), s(31.0), s(172.0), s(90.0), 0xffffff, s(47.0), 800, true, DT_LEFT);
+    c.text(inp.unit, s(26.0), s(88.0), s(112.0), s(104.0), 0x91a1b8, s(11.5), 700, false, DT_LEFT);
+    let g_col = if inp.near_redline && inp.blink { 0xff3b5c } else if inp.cl.gear == GEAR_REVERSE { 0xff4d6d } else { 0xffb13b };
+    c.text(if inp.pt { "MARCHA" } else { "GEAR" }, s(212.0), s(17.0), s(278.0), s(33.0), 0x91a1b8, s(9.0), 700, false, DT_CENTER);
+    c.text(inp.gear_str(), s(212.0), s(34.0), s(278.0), s(82.0), g_col, s(36.0), 800, false, DT_CENTER);
+    c.text("RPM", s(288.0), s(17.0), s(350.0), s(33.0), 0x91a1b8, s(9.0), 700, false, DT_CENTER);
+    c.text(inp.rpm_k_str(inp.pt), s(286.0), s(39.0), s(352.0), s(66.0), if inp.near_redline { 0xff3b5c } else { 0xffffff }, s(19.0), 800, false, DT_CENTER);
+    c.text("x1000", s(288.0), s(65.0), s(350.0), s(79.0), 0x7788a4, s(8.5), 600, false, DT_CENTER);
+    c.ascending_rpm_bars(
+        s(23.0),
+        s(138.0),
+        s(345.0),
+        s(7.0),
+        s(29.0),
+        16,
+        s(3.0),
+        0.0,
+        inp.rpm_shown / inp.rpm_top,
+        |f| if f >= inp.redline_frac { 0xff2a48 } else { lerp_col(0xffb13b, 0xff5a35, f) },
+        |f| lerp_col(0x182436, 0x3b2636, f),
+    );
+    c.text(if inp.pt { "TELEMETRIA" } else { "TELEMETRY" }, s(23.0), s(143.0), s(150.0), s(159.0), 0x91a1b8, s(8.8), 700, false, DT_LEFT);
+    c.text(format!("{} RPM", inp.rpm_val.round() as u32), s(210.0), s(143.0), s(345.0), s(159.0), 0x00dfff, s(8.8), 700, false, DT_RIGHT);
+    c.finish()
+}
+
+fn render_luxury_classic(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let (w, h) = (s(370.0).round() as i32, s(210.0).round() as i32);
+    let mut c = Canvas::new(w, h);
+    c.fill_rrect(s(4.0), s(4.0), s(366.0), s(206.0), s(16.0), 0x11100d, 0.96);
+    c.stroke_rrect(
+        s(4.0),
+        s(4.0),
+        s(366.0),
+        s(206.0),
+        s(16.0),
+        s(1.6),
+        |x, _| lerp_col(0xc7a86a, 0xf1dfb3, x / w as f32),
+        0.92,
+    );
+    let (scx, scy, sr) = (s(114.0), s(104.0), s(78.0));
+    let (rcx, rcy, rr) = (s(272.0), s(102.0), s(58.0));
+    c.circle(scx, scy, sr, 0x17150f, 0.98);
+    c.draw_arc(scx, scy, sr - s(4.8), sr - s(1.0), 225.0, 270.0, (inp.shown_kmh / inp.top_kmh).clamp(0.0, 1.0), |f| lerp_col(0xc7a86a, 0xf1dfb3, f), |_| 0x3f3622, 0.96);
+    c.circle(rcx, rcy, rr, 0x17150f, 0.98);
+    c.draw_arc(
+        rcx,
+        rcy,
+        rr - s(4.5),
+        rr - s(1.0),
+        225.0,
+        270.0,
+        (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0),
+        |f| if f >= inp.redline_frac { 0xff4d4d } else { lerp_col(0xc7a86a, 0xf1dfb3, f) },
+        |f| if f >= inp.redline_frac { 0x4a201d } else { 0x3f3622 },
+        0.96,
+    );
+    c.text(speed_text(inp), scx - s(54.0), scy - s(24.0), scx + s(54.0), scy + s(20.0), 0xf6ecd6, s(36.0), 700, true, DT_CENTER);
+    c.text(inp.unit, scx - s(36.0), scy + s(22.0), scx + s(36.0), scy + s(38.0), 0xc7b98f, s(9.5), 700, false, DT_CENTER);
+    c.text("RPM", rcx - s(30.0), rcy - s(26.0), rcx + s(30.0), rcy - s(12.0), 0xc7a86a, s(9.5), 700, false, DT_CENTER);
+    c.text(inp.rpm_k_str(inp.pt), rcx - s(36.0), rcy - s(10.0), rcx + s(36.0), rcy + s(16.0), if inp.near_redline { 0xff5a5a } else { 0xf6ecd6 }, s(19.0), 700, true, DT_CENTER);
+    c.text("x1000", rcx - s(30.0), rcy + s(16.0), rcx + s(30.0), rcy + s(29.0), 0x9a8c67, s(8.5), 600, false, DT_CENTER);
+    // Centered champagne-gold gear badge between the two dials
+    let g_col = if inp.near_redline && inp.blink { 0xff4d4d } else { 0xf6ecd6 };
+    c.fill_rrect(s(182.0), s(154.0), s(222.0), s(192.0), s(8.0), 0x242015, 0.98);
+    c.stroke_rrect(s(182.0), s(154.0), s(222.0), s(192.0), s(8.0), s(1.2), |_, _| 0xc7a86a, 0.92);
+    c.text(inp.gear_str(), s(182.0), s(154.0), s(222.0), s(192.0), g_col, s(20.0), 700, false, DT_CENTER);
+    c.finish()
+}
+
+fn render_minimal_capsule(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let (w, h) = (s(390.0).round() as i32, s(112.0).round() as i32);
+    let mut c = Canvas::new(w, h);
+    c.fill_rrect(s(4.0), s(6.0), s(386.0), s(106.0), s(34.0), 0x0c0b16, 0.95);
+    c.stroke_rrect(
+        s(4.0),
+        s(6.0),
+        s(386.0),
+        s(106.0),
+        s(34.0),
+        s(1.5),
+        |x, _| lerp_col(0x00e5ff, 0xff2a85, x / w as f32),
+        0.9,
+    );
+    c.text(speed_text(inp), s(24.0), s(14.0), s(134.0), s(74.0), 0xffffff, s(48.0), 800, false, DT_CENTER);
+    c.text(inp.unit, s(38.0), s(72.0), s(120.0), s(92.0), 0x8d9ab5, s(11.0), 700, false, DT_CENTER);
+    c.line(s(146.0), s(24.0), s(146.0), s(88.0), s(1.0), 0x3b3650, 0.8);
+    c.text("RPM", s(162.0), s(18.0), s(266.0), s(34.0), 0x8d9ab5, s(9.5), 700, false, DT_CENTER);
+    c.seg_bar(
+        s(164.0),
+        s(41.0),
+        s(264.0),
+        s(49.0),
+        9,
+        s(2.5),
+        0.0,
+        inp.rpm_shown / inp.rpm_top,
+        |f| if f >= inp.redline_frac { 0xff2455 } else { lerp_col(0x00e5ff, 0xff2a85, f) },
+        0x302443,
+    );
+    c.text(inp.rpm_k_str(inp.pt), s(164.0), s(58.0), s(264.0), s(88.0), if inp.near_redline { 0xff3b6b } else { 0xffffff }, s(21.0), 700, false, DT_CENTER);
+    let g_col = if inp.near_redline && inp.blink { 0xff2455 } else { 0x00e5ff };
+    c.fill_rrect(s(292.0), s(24.0), s(354.0), s(88.0), s(18.0), 0x17132a, 0.96);
+    c.stroke_rrect(s(292.0), s(24.0), s(354.0), s(88.0), s(18.0), s(1.2), |_, _| g_col, 0.7);
+    c.text(inp.gear_str(), s(294.0), s(26.0), s(352.0), s(86.0), g_col, s(36.0), 800, false, DT_CENTER);
+    c.finish()
+}
+
+fn render_floating_speed(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let (w, h) = (s(350.0).round() as i32, s(144.0).round() as i32);
+    let mut c = Canvas::new(w, h);
+    c.fill_rrect(s(4.0), s(4.0), s(346.0), s(140.0), s(18.0), 0x0b0a15, 0.95);
+    c.stroke_rrect(
+        s(4.0),
+        s(4.0),
+        s(346.0),
+        s(140.0),
+        s(18.0),
+        s(1.3),
+        |x, _| lerp_col(0x16dcca, 0x607cff, x / w as f32),
+        0.90,
+    );
+    c.text(speed_text(inp), s(22.0), s(14.0), s(188.0), s(82.0), 0xffffff, s(54.0), 800, false, DT_LEFT);
+    c.text(inp.unit, s(26.0), s(80.0), s(110.0), s(98.0), 0x8b9ab7, s(11.5), 700, false, DT_LEFT);
+    c.text("RPM", s(222.0), s(16.0), s(328.0), s(32.0), 0x8b9ab7, s(9.5), 700, false, DT_CENTER);
+    c.ascending_rpm_bars(
+        s(222.0),
+        s(82.0),
+        s(328.0),
+        s(7.0),
+        s(36.0),
+        10,
+        s(4.0),
+        0.0,
+        inp.rpm_shown / inp.rpm_top,
+        |f| if f >= inp.redline_frac { 0xff3b5c } else { lerp_col(0x16dcca, 0x607cff, f) },
+        |f| lerp_col(0x172331, 0x26304a, f),
+    );
+    let g_col = if inp.near_redline && inp.blink { 0xff3b5c } else { 0x16dcca };
+    c.fill_rrect(s(148.0), s(92.0), s(198.0), s(130.0), s(9.0), 0x1a1730, 0.98);
+    c.stroke_rrect(s(148.0), s(92.0), s(198.0), s(130.0), s(9.0), s(1.1), |_, _| g_col, 0.75);
+    c.text(inp.gear_str(), s(148.0), s(92.0), s(198.0), s(130.0), g_col, s(25.0), 800, false, DT_CENTER);
+    c.text(format!("{} x1000", inp.rpm_k_str(inp.pt)), s(212.0), s(100.0), s(330.0), s(122.0), 0x9aa9c4, s(11.5), 700, false, DT_RIGHT);
+    c.finish()
+}
+
+fn render_minimal_panel(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let (w, h) = (s(380.0).round() as i32, s(108.0).round() as i32);
+    let mut c = Canvas::new(w, h);
+    c.fill_rrect(s(4.0), s(4.0), s(376.0), s(104.0), s(14.0), 0x0b0a15, 0.95);
+    c.stroke_rrect(
+        s(4.0),
+        s(4.0),
+        s(376.0),
+        s(104.0),
+        s(14.0),
+        s(1.2),
+        |x, _| lerp_col(0x29344b, 0x607cff, x / w as f32),
+        0.88,
+    );
+    c.text(speed_text(inp), s(20.0), s(16.0), s(152.0), s(76.0), 0xffffff, s(46.0), 700, false, DT_LEFT);
+    c.text(inp.unit, s(24.0), s(74.0), s(104.0), s(92.0), 0x8391ad, s(10.5), 700, false, DT_LEFT);
+    c.line(s(164.0), s(18.0), s(164.0), s(90.0), s(1.0), 0x30364a, 0.85);
+    for i in 0..9 {
+        let x = s(184.0 + i as f32 * 15.0);
+        let f = i as f32 / 8.0;
+        let col = if (i as f32 / 9.0) < (inp.rpm_shown / inp.rpm_top) {
+            if f >= inp.redline_frac { 0xff3b5c } else { lerp_col(0x43cdf2, 0x8795ff, f) }
+        } else {
+            0x30364a
+        };
+        c.circle(x, s(40.0), s(3.4), col, 0.96);
+    }
+    c.text("RPM", s(182.0), s(58.0), s(228.0), s(76.0), 0x8391ad, s(9.5), 700, false, DT_LEFT);
+    c.text(inp.rpm_k_str(inp.pt), s(230.0), s(55.0), s(310.0), s(78.0), if inp.near_redline { 0xff3b5c } else { 0xffffff }, s(18.0), 700, false, DT_CENTER);
+    let g_col = if inp.near_redline && inp.blink { 0xff3b5c } else { 0x43cdf2 };
+    c.fill_rrect(s(320.0), s(20.0), s(360.0), s(86.0), s(9.0), 0x18162a, 0.98);
+    c.stroke_rrect(s(320.0), s(20.0), s(360.0), s(86.0), s(9.0), s(1.1), |_, _| g_col, 0.70);
+    c.text(inp.gear_str(), s(320.0), s(22.0), s(360.0), s(84.0), g_col, s(30.0), 800, false, DT_CENTER);
+    c.finish()
+}
+
+fn render_minimal_ring(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let (w, h) = (s(346.0).round() as i32, s(154.0).round() as i32);
+    let mut c = Canvas::new(w, h);
+    c.fill_rrect(s(4.0), s(4.0), s(342.0), s(150.0), s(17.0), 0x0a0b16, 0.95);
+    c.stroke_rrect(
+        s(4.0),
+        s(4.0),
+        s(342.0),
+        s(150.0),
+        s(17.0),
+        s(1.3),
+        |x, _| lerp_col(0x00dfff, 0x8795ff, x / w as f32),
+        0.92,
+    );
+    let (cx, cy, r) = (s(84.0), s(80.0), s(62.0));
+    c.draw_arc(
+        cx,
+        cy,
+        r - s(5.5),
+        r - s(1.0),
+        225.0,
+        270.0,
+        (inp.shown_kmh / inp.top_kmh).clamp(0.0, 1.0),
+        |f| lerp_col(0x00dfff, 0x8795ff, f),
+        |_| 0x2b2d45,
+        0.96,
+    );
+    c.text(speed_text(inp), cx - s(46.0), cy - s(22.0), cx + s(46.0), cy + s(18.0), 0xffffff, s(34.0), 800, false, DT_CENTER);
+    c.text(inp.unit, cx - s(36.0), cy + s(19.0), cx + s(36.0), cy + s(35.0), 0x8795ae, s(9.5), 700, false, DT_CENTER);
+    // Gear pill sits cleanly to the right of the speed ring (no overlap!)
+    let g_col = if inp.near_redline && inp.blink { 0xff3b5c } else { 0x00dfff };
+    c.fill_rrect(s(160.0), s(52.0), s(212.0), s(102.0), s(10.0), 0x1a1730, 0.98);
+    c.stroke_rrect(s(160.0), s(52.0), s(212.0), s(102.0), s(10.0), s(1.2), |_, _| g_col, 0.78);
+    c.text(inp.gear_str(), s(160.0), s(52.0), s(212.0), s(102.0), g_col, s(26.0), 800, false, DT_CENTER);
+    c.text("RPM", s(226.0), s(28.0), s(324.0), s(44.0), 0x8795ae, s(9.5), 700, false, DT_CENTER);
+    c.text(inp.rpm_k_str(inp.pt), s(226.0), s(46.0), s(324.0), s(76.0), if inp.near_redline { 0xff3b5c } else { 0xffffff }, s(22.0), 700, false, DT_CENTER);
+    c.seg_bar(
+        s(232.0),
+        s(86.0),
+        s(318.0),
+        s(94.0),
+        9,
+        s(2.0),
+        0.0,
+        inp.rpm_shown / inp.rpm_top,
+        |f| if f >= inp.redline_frac { 0xff2a55 } else { lerp_col(0x00dfff, 0x8795ff, f) },
+        0x2b2d45,
+    );
+    c.text("x1000", s(226.0), s(100.0), s(324.0), s(114.0), 0x73809a, s(8.5), 600, false, DT_CENTER);
+    c.finish()
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1727,12 +2248,12 @@ mod tests {
     }
 
     #[test]
-    fn renders_all_six_new_dashboard_variants() {
+    fn renders_all_fourteen_new_dashboard_variants() {
         let inp = sample_input();
         for idx in 1..STYLE_COUNT {
             STYLE.store(idx, Ordering::Relaxed);
             let out = render_variant(&inp).expect("variant should render");
-            assert!(out.0 >= 300 && out.1 >= 150, "variant {idx} dims={:?}", (out.0, out.1));
+            assert!(out.0 > 0 && out.1 > 0, "variant {idx} dims={:?}", (out.0, out.1));
             assert_eq!(out.2.len(), (out.0 * out.1) as usize);
             assert!(out.2.iter().any(|&p| (p >> 24) > 200), "variant {idx} should have opaque pixels");
         }

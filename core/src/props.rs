@@ -20,7 +20,9 @@ pub fn data_file(name: &str) -> Option<PathBuf> {
     if beside.exists() {
         return Some(beside);
     }
-    let dev = std::fs::read_to_string(crate::log::beside("worldsmith.dev")?).ok()?;
+    let dev = ["tekila-trainer.dev", "unbk-trainer.dev", "worldsmith.dev"]
+        .iter()
+        .find_map(|name| crate::log::beside(name).and_then(|path| std::fs::read_to_string(path).ok()))?;
     let ws = PathBuf::from(dev.trim()).ancestors().nth(4)?.to_path_buf();
     Some(ws.join("research").join(name)).filter(|p| p.exists())
 }
@@ -29,12 +31,23 @@ pub fn data_text(name: &str) -> Option<String> {
     data_file(name).and_then(|p| std::fs::read_to_string(p).ok()).or_else(|| embedded(name).and_then(|v| String::from_utf8(v).ok()))
 }
 
+/// Copy bundled catalogs into the settings folder once, without overwriting user files.
+pub fn materialize_embedded() {
+    for name in ["vehicles.txt", "vehicle-names.txt", "ped-models.tsv", "weapons.txt", "locations.txt", "scenarios.txt"] {
+        let Some(path) = crate::log::beside(name) else { continue };
+        if path.exists() { continue; }
+        let Some(bytes) = embedded(name) else { continue };
+        if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
+        let _ = std::fs::write(path, bytes);
+    }
+}
+
 #[cfg(feature = "embed")]
 fn embedded(name: &str) -> Option<Vec<u8>> {
     macro_rules! files {
         ($($f:literal),*) => { match name { $($f => Some(include_bytes!(concat!(env!("WORLDSMITH_DATA"), "/", $f)).to_vec()),)* _ => None } };
     }
-    files!("names.txt", "names2.txt", "vehicles.txt", "props.txt", "vehicle-names.txt", "property-names.tsv", "liveries.tsv", "unique-variants.tsv", "vehicle-presets.tsv", "ped-models.tsv", "weapon-models.txt")
+    files!("vehicles.txt", "vehicle-names.txt", "ped-models.tsv", "weapons.txt", "locations.txt", "scenarios.txt")
 }
 
 #[cfg(not(feature = "embed"))]

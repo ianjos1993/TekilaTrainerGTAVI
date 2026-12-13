@@ -1,12 +1,12 @@
 [package]
-name = "unbk-trainer-core"
+name = "tekila-trainer-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [lib]
-name = "unbk_trainer_core"
+name = "tekila_trainer_core"
 crate-type = ["cdylib"]
 
 [features]

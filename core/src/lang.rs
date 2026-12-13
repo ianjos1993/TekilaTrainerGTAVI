@@ -111,6 +111,10 @@ fn pick(prefs: &[String], codes: &[&'static str]) -> &'static str {
     "en"
 }
 
+pub fn is_pt() -> bool {
+    code().starts_with("pt")
+}
+
 pub fn slider() -> (usize, usize) {
     (CUR.load(Ordering::Relaxed), LANGS.len() + 1)
 }
