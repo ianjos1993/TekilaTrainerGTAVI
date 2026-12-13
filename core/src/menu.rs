@@ -1822,7 +1822,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             142 => "No black bars at the top and bottom of the picture; off is the game's own",
             216 => "Tekila Trainer — based on worldsmith by worldsmithh (GPL-3.0)",
             234 => "Switches to the wide neon mouse dashboard with vehicle and weapon icons",
-            237 => "Left / Right cycles fifteen vehicle dashboard styles; saved between runs",
+            237 => "Left / Right cycles twenty-two vehicle dashboard styles; saved between runs",
             238 => "Left / Right moves the speedometer HUD to 8 screen positions; saved between runs",
             226..=228 => "Left / Right adjusts the level; press Apply changes to apply",
             229 => "Refills ammo for the weapons you already own",

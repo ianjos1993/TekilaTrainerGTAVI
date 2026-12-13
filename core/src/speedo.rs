@@ -18,7 +18,7 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 
 use crate::toggles::{ClusterState, GEAR_NEUTRAL, GEAR_PARK, GEAR_REVERSE};
 
-pub const STYLE_COUNT: usize = 15;
+pub const STYLE_COUNT: usize = 22;
 pub const POS_COUNT: usize = 8;
 
 /// Currently selected speedometer style (`0..STYLE_COUNT`).
@@ -179,22 +179,144 @@ pub fn style_name(idx: usize, pt: bool) -> &'static str {
         11 => if pt { "Cápsula Minimalista" } else { "Minimal Capsule" },
         12 => if pt { "Velocidade Flutuante" } else { "Floating Speed" },
         13 => if pt { "Painel Minimalista" } else { "Minimal Panel" },
-        _ => if pt { "Anel Minimalista" } else { "Minimal Ring" },
+        14 => if pt { "Anel Minimalista" } else { "Minimal Ring" },
+        15 => if pt { "Vice Neon Arco" } else { "Vice Neon Arc" },
+        16 => "Leonida Sport TFT",
+        17 => if pt { "RP Compacto" } else { "RP Compact" },
+        18 => "Rockstar Vanilla+",
+        19 => "Leonida Sunset Pill",
+        20 => "Ocean Drive Art Deco",
+        _ => "Zero-Clutter Contextual",
     }
 }
 
 pub fn style_label(idx: usize) -> String {
     let lang = crate::lang::code();
-    let names: [&str; 15] = if lang.starts_with("pt") {
-        ["Tekila Clássico", "Vice City (Vidro Neon)", "OEM Digital (Limpo)", "Rally (Telemetria)", "Digital Retrô 1980s", "Grand Touring Luxo", "Tático / Furtivo", "Duplo Minimalista", "Digital Horizontal", "Telemetria Compacta", "Clássico Luxo", "Cápsula Minimalista", "Velocidade Flutuante", "Painel Minimalista", "Anel Minimalista"]
+    let names: [&str; STYLE_COUNT] = if lang.starts_with("pt") {
+        [
+            "Tekila Clássico",
+            "Vice City (Vidro Neon)",
+            "OEM Digital (Limpo)",
+            "Rally (Telemetria)",
+            "Digital Retrô 1980s",
+            "Grand Touring Luxo",
+            "Tático / Furtivo",
+            "Duplo Minimalista",
+            "Digital Horizontal",
+            "Telemetria Compacta",
+            "Clássico Luxo",
+            "Cápsula Minimalista",
+            "Velocidade Flutuante",
+            "Painel Minimalista",
+            "Anel Minimalista",
+            "Vice Neon Arco",
+            "Leonida Sport TFT",
+            "RP Compacto",
+            "Rockstar Vanilla+",
+            "Leonida Sunset Pill",
+            "Ocean Drive Art Deco",
+            "Zero-Clutter Contextual",
+        ]
     } else if lang == "ru" {
-        ["Tekila Classic", "Vice City (неоновое стекло)", "OEM Digital (чистый)", "Rally (телеметрия)", "Цифровой ретро 1980-х", "Grand Touring люкс", "Тактический / скрытный", "Minimal Dual", "Horizontal Digital", "Compact Telemetry", "Luxury Classic", "Minimal Capsule", "Floating Speed", "Minimal Panel", "Minimal Ring"]
+        [
+            "Tekila Classic",
+            "Vice City (неоновое стекло)",
+            "OEM Digital (чистый)",
+            "Rally (телеметрия)",
+            "Цифровой ретро 1980-х",
+            "Grand Touring люкс",
+            "Тактический / скрытный",
+            "Minimal Dual",
+            "Horizontal Digital",
+            "Compact Telemetry",
+            "Luxury Classic",
+            "Minimal Capsule",
+            "Floating Speed",
+            "Minimal Panel",
+            "Minimal Ring",
+            "Vice Neon Arc",
+            "Leonida Sport TFT",
+            "RP Compact",
+            "Rockstar Vanilla+",
+            "Leonida Sunset Pill",
+            "Ocean Drive Art Deco",
+            "Zero-Clutter Contextual",
+        ]
     } else if lang == "tr" {
-        ["Tekila Classic", "Vice City (Neon Cam)", "OEM Digital (Sade)", "Rally (Telemetri)", "Dijital Retro 1980'ler", "Grand Touring Lüks", "Taktik / Gizlilik", "Minimal Dual", "Horizontal Digital", "Compact Telemetry", "Luxury Classic", "Minimal Capsule", "Floating Speed", "Minimal Panel", "Minimal Ring"]
+        [
+            "Tekila Classic",
+            "Vice City (Neon Cam)",
+            "OEM Digital (Sade)",
+            "Rally (Telemetri)",
+            "Dijital Retro 1980'ler",
+            "Grand Touring Lüks",
+            "Taktik / Gizlilik",
+            "Minimal Dual",
+            "Horizontal Digital",
+            "Compact Telemetry",
+            "Luxury Classic",
+            "Minimal Capsule",
+            "Floating Speed",
+            "Minimal Panel",
+            "Minimal Ring",
+            "Vice Neon Arc",
+            "Leonida Sport TFT",
+            "RP Compact",
+            "Rockstar Vanilla+",
+            "Leonida Sunset Pill",
+            "Ocean Drive Art Deco",
+            "Zero-Clutter Contextual",
+        ]
     } else if lang == "zh-CN" {
-        ["Tekila 经典", "Vice City（霓虹玻璃）", "OEM 数字（简洁）", "Rally（遥测）", "1980 年代复古数字", "Grand Touring 豪华", "战术 / 潜行", "极简双表", "横向数字", "紧凑遥测", "豪华经典", "极简胶囊", "悬浮速度", "极简面板", "极简圆环"]
+        [
+            "Tekila 经典",
+            "Vice City（霓虹玻璃）",
+            "OEM 数字（简洁）",
+            "Rally（遥测）",
+            "1980 年代复古数字",
+            "Grand Touring 豪华",
+            "战术 / 潜行",
+            "极简双表",
+            "横向数字",
+            "紧凑遥测",
+            "豪华经典",
+            "极简胶囊",
+            "悬浮速度",
+            "极简面板",
+            "极简圆环",
+            "Vice 霓虹弧",
+            "Leonida 运动 TFT",
+            "RP 紧凑面板",
+            "Rockstar 原生极简",
+            "Leonida 日落胶囊",
+            "Ocean Drive 装饰艺术",
+            "零干扰情景 HUD",
+        ]
     } else {
-        ["Tekila Classic", "Vice City (Neon Glass)", "OEM Digital (Clean)", "Rally (Telemetry)", "Digital Retro 1980s", "Grand Touring Luxury", "Tactical / Stealth", "Minimal Dual", "Horizontal Digital", "Compact Telemetry", "Luxury Classic", "Minimal Capsule", "Floating Speed", "Minimal Panel", "Minimal Ring"]
+        [
+            "Tekila Classic",
+            "Vice City (Neon Glass)",
+            "OEM Digital (Clean)",
+            "Rally (Telemetry)",
+            "Digital Retro 1980s",
+            "Grand Touring Luxury",
+            "Tactical / Stealth",
+            "Minimal Dual",
+            "Horizontal Digital",
+            "Compact Telemetry",
+            "Luxury Classic",
+            "Minimal Capsule",
+            "Floating Speed",
+            "Minimal Panel",
+            "Minimal Ring",
+            "Vice Neon Arc",
+            "Leonida Sport TFT",
+            "RP Compact",
+            "Rockstar Vanilla+",
+            "Leonida Sunset Pill",
+            "Ocean Drive Art Deco",
+            "Zero-Clutter Contextual",
+        ]
     };
     names[idx % STYLE_COUNT].to_string()
 }
@@ -215,7 +337,14 @@ pub fn style_short_name(idx: usize, pt: bool) -> &'static str {
         11 => if pt { "Cápsula" } else { "Capsule" },
         12 => if pt { "Flutuante" } else { "Floating" },
         13 => if pt { "Painel Mín." } else { "Minimal Panel" },
-        _ => if pt { "Anel Mín." } else { "Minimal Ring" },
+        14 => if pt { "Anel Mín." } else { "Minimal Ring" },
+        15 => "Vice Arco",
+        16 => "Leonida TFT",
+        17 => "RP Compact",
+        18 => "Vanilla+",
+        19 => "Sunset Pill",
+        20 => "Art Deco",
+        _ => "Contextual",
     }
 }
 
@@ -329,9 +458,16 @@ pub fn render_style(idx: usize, inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<
         12 => render_floating_speed(inp),
         13 => render_minimal_panel(inp),
         14 => render_minimal_ring(inp),
+        15 => render_vice_neon_arc(inp),
+        16 => render_leonida_sport_tft(inp),
+        17 => render_rp_compact(inp),
+        18 => render_rockstar_vanilla(inp),
+        19 => render_leonida_sunset_pill(inp),
+        20 => render_ocean_drive_deco(inp),
+        21 => render_zero_clutter_ctx(inp),
         _ => None,
     }?;
-    if idx % STYLE_COUNT >= 7 {
+    if (7..=14).contains(&(idx % STYLE_COUNT)) {
         append_status_strip(frame, inp, idx % STYLE_COUNT)
     } else {
         Some(frame)
@@ -2338,6 +2474,534 @@ fn render_minimal_ring(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     );
     c.text("x1000", s(226.0), s(100.0), s(324.0), s(114.0), 0x73809a, s(8.5), 600, false, DT_CENTER);
     c.finish()
+}
+
+// ============================================================================
+// NEW HTML-CONCEPT VARIANTS (15..=21)
+// 15: Vice Neon Arc   16: Leonida Sport TFT   17: RP Compact
+// 18: Rockstar Vanilla+   19: Leonida Sunset Pill
+// 20: Ocean Drive Art Deco   21: Zero-Clutter Contextual
+// ============================================================================
+
+fn headlight_tag(inp: &SpeedoInput<'_>) -> (&'static str, u32) {
+    if inp.cl.high_beam {
+        (if inp.pt { "ALTO" } else { "HIGH" }, 0x3b82f6)
+    } else if inp.cl.lights_auto {
+        ("AUTO", 0x3be8d0)
+    } else if inp.cl.lights_on {
+        (if inp.pt { "BAIXO" } else { "LOW" }, 0x00e676)
+    } else {
+        ("OFF", 0x5c6478)
+    }
+}
+
+fn engine_tag(inp: &SpeedoInput<'_>, compact: bool) -> (&'static str, u32) {
+    let eh = inp.cl.engine_health;
+    if !inp.cl.engine_on {
+        ("OFF", 0x6b7280)
+    } else if eh < 0.35 {
+        let col = if inp.blink { 0xff3b30 } else { 0x802020 };
+        (if compact { "!!" } else if inp.pt { "CRÍTICO" } else { "CRIT" }, col)
+    } else if eh < 0.65 {
+        (if compact { "!" } else if inp.pt { "ATENÇÃO" } else { "WARN" }, 0xffb800)
+    } else {
+        ("OK", 0x00e676)
+    }
+}
+
+fn draw_smooth_bar(
+    cv: &mut Canvas,
+    l: f32,
+    t: f32,
+    r: f32,
+    b: f32,
+    frac: f32,
+    c0: u32,
+    c1: u32,
+    trk: u32,
+    trk_alpha: f32,
+) {
+    let rad = ((b - t) * 0.5).max(1.0);
+    cv.fill_rrect(l, t, r, b, rad, trk, trk_alpha);
+    let f = frac.clamp(0.0, 1.0);
+    let fw = (r - l) * f;
+    if fw > 1.0 {
+        let steps = 16usize;
+        let step_w = fw / steps as f32;
+        for i in 0..steps {
+            let x0 = l + i as f32 * step_w;
+            let x1 = (x0 + step_w + 0.6).min(l + fw);
+            let t_col = (i as f32 + 0.5) / steps as f32;
+            let col = lerp_col(c0, c1, t_col);
+            cv.fill_rrect(x0, t, x1, b, if i == 0 || i + 1 == steps { rad } else { 0.0 }, col, 0.96);
+        }
+    }
+}
+
+// STYLE 15: VICE NEON ARCO (Frosted neon card + 180° RPM arc + centered speed/gear + icons + fuel)
+fn render_vice_neon_arc(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let w = s(344.0).round() as i32;
+    let h = s(222.0).round() as i32;
+    let mut cv = Canvas::new(w, h);
+
+    let (l, t, r, b) = (s(6.0), s(6.0), w as f32 - s(6.0), h as f32 - s(6.0));
+    cv.fill_rrect(l, t, r, b, s(24.0), 0x0d0c1a, 0.90);
+    cv.glow(w as f32 * 0.5, s(96.0), s(110.0), 0x00f0ff, 0.09);
+    cv.stroke_rrect(l, t, r, b, s(24.0), s(1.6), |px, _| lerp_col(0xff2a85, 0x00f0ff, (px / w as f32).clamp(0.0, 1.0)), 0.72);
+
+    // Top turn arrows & hazard flanking the arc
+    let (lc, ll, rc, rl, _ec, _el, hc, hl, dc, dl, _ltc, _ltl) = lamp_colors(inp, 0x3b3d54);
+    draw_turn_arrow(&mut cv, s(38.0), s(30.0), k * 0.85, true, lc, ll);
+    draw_hazard_icon(&mut cv, w as f32 * 0.5, s(25.0), k * 0.82, hc, hl);
+    draw_turn_arrow(&mut cv, w as f32 - s(38.0), s(30.0), k * 0.85, false, rc, rl);
+
+    // Semicircular 180° neon RPM arc (cyan -> pink -> red)
+    let (acx, acy, ar) = (w as f32 * 0.5, s(128.0), s(88.0));
+    let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
+    cv.draw_arc(
+        acx,
+        acy,
+        ar - s(9.0),
+        ar,
+        180.0,
+        180.0,
+        rpm_f,
+        |f| if f < 0.70 { lerp_col(0x00f0ff, 0xff2a85, f / 0.70) } else { lerp_col(0xff2a85, 0xff3b30, (f - 0.70) / 0.30) },
+        |_| 0x222038,
+        0.96,
+    );
+
+    // Big centered speed + unit + neon gradient gear pill
+    cv.text(format!("{:03}", inp.speed_display.round() as u32), acx - s(76.0), s(56.0), acx + s(76.0), s(106.0), 0xf4f7ff, s(46.0), 800, false, DT_CENTER);
+    cv.text(inp.unit.to_uppercase(), acx - s(62.0), s(108.0), acx - s(6.0), s(130.0), 0x8992aa, s(10.0), 700, false, DT_RIGHT);
+    let gx0 = acx + s(4.0);
+    let gx1 = acx + s(38.0);
+    let g_bg = if inp.near_redline && inp.blink { 0xff3b30 } else { 0x00f0ff };
+    cv.fill_rrect(gx0, s(108.0), gx1, s(130.0), s(6.0), g_bg, 0.95);
+    cv.stroke_rrect(gx0, s(108.0), gx1, s(130.0), s(6.0), s(1.0), |_, _| 0xff2a85, 0.85);
+    cv.text(inp.gear_str(), gx0, s(107.0), gx1, s(131.0), 0x080910, s(13.5), 900, false, DT_CENTER);
+
+    // Subtle divider + 3-status icon row (Headlight, Engine, Door)
+    cv.line(s(22.0), s(144.0), w as f32 - s(22.0), s(144.0), s(0.8), 0x282940, 0.9);
+    let (lt_txt, lt_col) = headlight_tag(inp);
+    draw_headlight_icon(&mut cv, s(36.0), s(162.0), k * 0.78, lt_col, inp.cl.high_beam, inp.cl.lights_auto);
+    cv.text(lt_txt, s(50.0), s(153.0), s(106.0), s(171.0), lt_col, s(10.0), 700, false, DT_LEFT);
+
+    let (eng_txt, eng_col) = engine_tag(inp, false);
+    draw_engine_icon(&mut cv, s(138.0), s(162.0), k * 0.78, eng_col);
+    cv.text(eng_txt, s(153.0), s(153.0), s(218.0), s(171.0), eng_col, s(10.0), 700, false, DT_LEFT);
+
+    let door_col = if dl { dc } else { 0x5c6478 };
+    let door_txt = if dl { if inp.pt { "ABERTA" } else { "OPEN" } } else { "OK" };
+    draw_door_icon(&mut cv, s(252.0), s(162.0), k * 0.78, door_col, dl);
+    cv.text(door_txt, s(266.0), s(153.0), w as f32 - s(20.0), s(171.0), door_col, s(10.0), 700, false, DT_LEFT);
+
+    // Bottom Fuel bar
+    let fuel_f = inp.fuel_shown.unwrap_or(0.0);
+    let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
+    let f_c0 = if low_fuel { 0xff3b30 } else { 0x00f0ff };
+    let f_c1 = if low_fuel { 0xff7e5f } else { 0x00e676 };
+    draw_fuel_icon(&mut cv, s(30.0), s(194.0), k * 0.82, f_c0);
+    draw_smooth_bar(&mut cv, s(46.0), s(190.0), w as f32 - s(60.0), s(197.0), fuel_f, f_c0, f_c1, 0x222536, 0.95);
+    cv.text(inp.fuel_pct_str(), w as f32 - s(56.0), s(184.0), w as f32 - s(20.0), s(203.0), if low_fuel { 0xff3b30 } else { 0xf4f7ff }, s(11.0), 700, false, DT_RIGHT);
+
+    cv.finish()
+}
+
+// STYLE 16: LEONIDA SPORT TFT (Wide digital cluster + 20 skewed RPM segments + 3-col telemetry)
+fn render_leonida_sport_tft(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let w = s(476.0).round() as i32;
+    let h = s(134.0).round() as i32;
+    let mut cv = Canvas::new(w, h);
+
+    let (l, t, r, b) = (s(6.0), s(6.0), w as f32 - s(6.0), h as f32 - s(6.0));
+    cv.fill_rrect(l, t, r, b, s(16.0), 0x0b0e18, 0.94);
+    cv.stroke_rrect(l, t, r, b, s(16.0), s(1.4), |_, _| 0x00f0ff, 0.48);
+
+    // Top 20 skewed RPM segments (0..12 cyan, 12..16 amber, 16..20 red)
+    let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
+    cv.seg_bar(
+        s(24.0),
+        s(18.0),
+        w as f32 - s(24.0),
+        s(31.0),
+        20,
+        s(3.5),
+        s(4.0),
+        rpm_f,
+        |f| if f >= 0.80 { 0xff3b30 } else if f >= 0.60 { 0xffb800 } else { 0x00f0ff },
+        0x1d2336,
+    );
+
+    // Column dividers
+    cv.line(s(146.0), s(44.0), s(146.0), b - s(16.0), s(0.8), 0x262c40, 0.9);
+    cv.line(s(328.0), s(44.0), s(328.0), b - s(16.0), s(0.8), 0x262c40, 0.9);
+
+    // Left column: Turns + Headlight + Door
+    let (lc, ll, rc, rl, _ec, _el, hc, hl, dc, dl, _ltc, _ltl) = lamp_colors(inp, 0x3b4156);
+    draw_turn_arrow(&mut cv, s(32.0), s(56.0), k * 0.78, true, lc, ll);
+    draw_hazard_icon(&mut cv, s(66.0), s(56.0), k * 0.78, hc, hl);
+    draw_turn_arrow(&mut cv, s(100.0), s(56.0), k * 0.78, false, rc, rl);
+
+    let (lt_txt, lt_col) = headlight_tag(inp);
+    draw_headlight_icon(&mut cv, s(32.0), s(82.0), k * 0.74, lt_col, inp.cl.high_beam, inp.cl.lights_auto);
+    cv.text(lt_txt, s(48.0), s(74.0), s(138.0), s(91.0), lt_col, s(10.0), 700, false, DT_LEFT);
+
+    let door_col = if dl { dc } else { 0x5c6478 };
+    let door_txt = if dl { if inp.pt { "ABERTA" } else { "OPEN" } } else if inp.pt { "PORTAS" } else { "DOORS" };
+    draw_door_icon(&mut cv, s(32.0), s(106.0), k * 0.74, door_col, dl);
+    cv.text(door_txt, s(48.0), s(98.0), s(138.0), s(115.0), door_col, s(9.5), 700, false, DT_LEFT);
+
+    // Center column: Big italic speed + RPM text + tall cyan gear box
+    cv.text(format!("{:03}", inp.speed_display.round() as u32), s(152.0), s(44.0), s(262.0), s(94.0), 0xf4f7ff, s(44.0), 900, true, DT_RIGHT);
+    cv.text(format!("{} RPM", inp.rpm_val.round() as u32), s(152.0), s(94.0), s(262.0), s(112.0), 0x00f0ff, s(10.5), 700, false, DT_RIGHT);
+
+    let (gl, gt, gr, gb) = (s(272.0), s(52.0), s(318.0), s(108.0));
+    let g_col = if inp.near_redline && inp.blink { 0xff3b30 } else { 0x00f0ff };
+    cv.fill_rrect(gl, gt, gr, gb, s(10.0), g_col, 0.14);
+    cv.stroke_rrect(gl, gt, gr, gb, s(10.0), s(1.8), |_, _| g_col, 0.92);
+    cv.text(inp.gear_str(), gl, gt, gr, gb, g_col, s(28.0), 900, false, DT_CENTER);
+
+    // Right column: Engine status + Fuel bar
+    let (eng_txt, eng_col) = engine_tag(inp, false);
+    draw_engine_icon(&mut cv, s(350.0), s(60.0), k * 0.80, eng_col);
+    cv.text(eng_txt, s(366.0), s(50.0), w as f32 - s(18.0), s(70.0), eng_col, s(11.0), 700, false, DT_LEFT);
+
+    let fuel_f = inp.fuel_shown.unwrap_or(0.0);
+    let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
+    let f_c0 = if low_fuel { 0xff3b30 } else { 0x00f0ff };
+    let f_c1 = if low_fuel { 0xff7e5f } else { 0x00e676 };
+    draw_fuel_icon(&mut cv, s(348.0), s(96.0), k * 0.78, f_c0);
+    draw_smooth_bar(&mut cv, s(362.0), s(93.0), w as f32 - s(52.0), s(99.0), fuel_f, f_c0, f_c1, 0x20263a, 0.95);
+    cv.text(inp.fuel_pct_str(), w as f32 - s(50.0), s(87.0), w as f32 - s(16.0), s(105.0), if low_fuel { 0xff3b30 } else { 0xf4f7ff }, s(10.5), 700, false, DT_RIGHT);
+
+    cv.finish()
+}
+
+// STYLE 17: RP COMPACT (Compact block + pink M:gear badge + RPM bar + 3-cell status grid + fuel)
+fn render_rp_compact(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let w = s(340.0).round() as i32;
+    let h = s(194.0).round() as i32;
+    let mut cv = Canvas::new(w, h);
+
+    let (l, t, r, b) = (s(6.0), s(6.0), w as f32 - s(6.0), h as f32 - s(6.0));
+    cv.fill_rrect(l, t, r, b, s(14.0), 0x0c0e14, 0.90);
+    cv.stroke_rrect(l, t, r, b, s(14.0), s(1.1), |_, _| 0x353b50, 0.85);
+
+    // Top row: turns left, speed+unit center, pink M:gear badge right
+    let (lc, ll, rc, rl, _ec, _el, hc, hl, dc, dl, _ltc, _ltl) = lamp_colors(inp, 0x3a3e52);
+    draw_turn_arrow(&mut cv, s(28.0), s(34.0), k * 0.78, true, lc, ll);
+    draw_hazard_icon(&mut cv, s(54.0), s(34.0), k * 0.76, hc, hl);
+    draw_turn_arrow(&mut cv, s(80.0), s(34.0), k * 0.78, false, rc, rl);
+
+    cv.text(format!("{:03}", inp.speed_display.round() as u32), s(96.0), s(14.0), s(188.0), s(54.0), 0xf4f7ff, s(34.0), 800, false, DT_RIGHT);
+    cv.text(inp.unit.to_uppercase(), s(192.0), s(32.0), s(240.0), s(48.0), 0x7e879c, s(9.5), 700, false, DT_LEFT);
+
+    let (gl, gt, gr, gb) = (w as f32 - s(76.0), s(20.0), w as f32 - s(20.0), s(48.0));
+    let g_col = if inp.near_redline && inp.blink { 0xff3b30 } else { 0xff2a85 };
+    cv.fill_rrect(gl, gt, gr, gb, s(8.0), g_col, 0.18);
+    cv.stroke_rrect(gl, gt, gr, gb, s(8.0), s(1.2), |_, _| g_col, 0.92);
+    let g_lbl = format!("{}: {}", if inp.pt { "M" } else { "G" }, inp.gear_str());
+    cv.text(g_lbl, gl, gt, gr, gb, g_col, s(13.0), 800, false, DT_CENTER);
+
+    // RPM label + full-width gradient bar
+    cv.text("RPM", s(20.0), s(60.0), s(80.0), s(74.0), 0x7e879c, s(9.5), 700, false, DT_LEFT);
+    cv.text(format!("{} / {}", inp.rpm_val.round() as u32, inp.rpm_top.round() as u32), s(120.0), s(60.0), w as f32 - s(20.0), s(74.0), 0x9ca6bd, s(9.5), 700, false, DT_RIGHT);
+    let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
+    draw_smooth_bar(&mut cv, s(20.0), s(78.0), w as f32 - s(20.0), s(85.0), rpm_f, 0x00f0ff, 0xff2a85, 0x1e2232, 0.95);
+
+    // 3-cell dark-glass status grid
+    let gap = s(8.0);
+    let cell_w = (w as f32 - s(40.0) - gap * 2.0) / 3.0;
+    let (cy0, cy1) = (s(96.0), s(144.0));
+    for i in 0..3 {
+        let cx0 = s(20.0) + i as f32 * (cell_w + gap);
+        let cx1 = cx0 + cell_w;
+        cv.fill_rrect(cx0, cy0, cx1, cy1, s(8.0), 0x161a26, 0.92);
+        cv.stroke_rrect(cx0, cy0, cx1, cy1, s(8.0), s(0.9), |_, _| 0x262c3f, 0.9);
+        let midx = (cx0 + cx1) * 0.5;
+        match i {
+            0 => {
+                let (txt, col) = headlight_tag(inp);
+                draw_headlight_icon(&mut cv, midx, cy0 + s(15.0), k * 0.78, col, inp.cl.high_beam, inp.cl.lights_auto);
+                cv.text(txt, cx0, cy0 + s(27.0), cx1, cy1 - s(3.0), col, s(9.5), 700, false, DT_CENTER);
+            }
+            1 => {
+                let (txt, col) = engine_tag(inp, false);
+                draw_engine_icon(&mut cv, midx, cy0 + s(15.0), k * 0.78, col);
+                cv.text(txt, cx0, cy0 + s(27.0), cx1, cy1 - s(3.0), col, s(9.5), 700, false, DT_CENTER);
+            }
+            _ => {
+                let col = if dl { dc } else { 0x6b748c };
+                let txt = if dl { if inp.pt { "ABERTA" } else { "OPEN" } } else if inp.pt { "FECHADA" } else { "CLOSED" };
+                draw_door_icon(&mut cv, midx, cy0 + s(15.0), k * 0.78, col, dl);
+                cv.text(txt, cx0, cy0 + s(27.0), cx1, cy1 - s(3.0), col, s(9.0), 700, false, DT_CENTER);
+            }
+        }
+    }
+
+    // Bottom Fuel bar
+    let fuel_f = inp.fuel_shown.unwrap_or(0.0);
+    let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
+    let f_c0 = if low_fuel { 0xff3b30 } else { 0x00f0ff };
+    let f_c1 = if low_fuel { 0xff7e5f } else { 0x00e676 };
+    draw_fuel_icon(&mut cv, s(28.0), s(168.0), k * 0.80, f_c0);
+    draw_smooth_bar(&mut cv, s(44.0), s(165.0), w as f32 - s(60.0), s(171.0), fuel_f, f_c0, f_c1, 0x1e2232, 0.95);
+    cv.text(inp.fuel_pct_str(), w as f32 - s(56.0), s(159.0), w as f32 - s(20.0), s(177.0), if low_fuel { 0xff3b30 } else { 0xf4f7ff }, s(10.5), 700, false, DT_RIGHT);
+
+    cv.finish()
+}
+
+// STYLE 18: ROCKSTAR VANILLA+ (Ultra-clean frameless dark-tint HUD + hairline RPM + compact status row)
+fn render_rockstar_vanilla(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let w = s(324.0).round() as i32;
+    let h = s(114.0).round() as i32;
+    let mut cv = Canvas::new(w, h);
+
+    // Subtle soft dark backdrop for readability over bright daylight sky (no harsh frame border)
+    cv.fill_rrect(s(4.0), s(4.0), w as f32 - s(4.0), h as f32 - s(4.0), s(16.0), 0x0a0c14, 0.56);
+
+    // Top row: huge crisp speed + KM/H left, frosted pill gear badge right
+    cv.text(format!("{:03}", inp.speed_display.round() as u32), s(18.0), s(10.0), s(114.0), s(62.0), 0xf8fafc, s(46.0), 700, false, DT_LEFT);
+    cv.text(inp.unit.to_uppercase(), s(104.0), s(38.0), s(166.0), s(56.0), 0xcbd5e1, s(10.0), 700, false, DT_LEFT);
+
+    let (gl, gt, gr, gb) = (w as f32 - s(58.0), s(20.0), w as f32 - s(18.0), s(48.0));
+    let g_col = if inp.near_redline && inp.blink { 0xf87171 } else { 0xf8fafc };
+    cv.fill_rrect(gl, gt, gr, gb, s(14.0), 0xffffff, 0.18);
+    cv.text(inp.gear_str(), gl, gt, gr, gb, g_col, s(15.0), 800, false, DT_CENTER);
+
+    // 2.5px Hairline RPM bar (white -> coral -> red)
+    let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
+    let rpm_col = if rpm_f > 0.82 { 0xf87171 } else if rpm_f > 0.65 { 0xff7e5f } else { 0xf8fafc };
+    draw_smooth_bar(&mut cv, s(18.0), s(68.0), w as f32 - s(18.0), s(71.0), rpm_f, rpm_col, rpm_col, 0xffffff, 0.20);
+
+    // Compact bottom status row: turns/hazard, headlight, engine, door, fuel %
+    let (lc, ll, rc, rl, _ec, _el, hc, hl, dc, dl, _ltc, _ltl) = lamp_colors(inp, 0x64748b);
+    let ry = s(92.0);
+    draw_turn_arrow(&mut cv, s(26.0), ry, k * 0.68, true, lc, ll);
+    draw_hazard_icon(&mut cv, s(48.0), ry, k * 0.68, hc, hl);
+    draw_turn_arrow(&mut cv, s(70.0), ry, k * 0.68, false, rc, rl);
+
+    let (lt_txt, lt_col) = headlight_tag(inp);
+    draw_headlight_icon(&mut cv, s(104.0), ry, k * 0.68, lt_col, inp.cl.high_beam, inp.cl.lights_auto);
+    cv.text(lt_txt, s(116.0), ry - s(9.0), s(160.0), ry + s(9.0), lt_col, s(9.0), 700, false, DT_LEFT);
+
+    let (eng_txt, eng_col) = engine_tag(inp, true);
+    draw_engine_icon(&mut cv, s(174.0), ry, k * 0.68, eng_col);
+    cv.text(eng_txt, s(186.0), ry - s(9.0), s(212.0), ry + s(9.0), eng_col, s(9.0), 700, false, DT_LEFT);
+
+    draw_door_icon(&mut cv, s(226.0), ry, k * 0.68, if dl { dc } else { 0xdbe4f0 }, dl);
+
+    let fuel_f = inp.fuel_shown.unwrap_or(0.0);
+    let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
+    let f_col = if low_fuel && inp.blink { 0xf87171 } else if low_fuel { 0x993333 } else { 0xf8fafc };
+    draw_fuel_icon(&mut cv, s(258.0), ry, k * 0.68, f_col);
+    cv.text(inp.fuel_pct_str(), s(268.0), ry - s(9.0), w as f32 - s(14.0), ry + s(9.0), f_col, s(10.0), 700, false, DT_RIGHT);
+
+    cv.finish()
+}
+
+// STYLE 19: LEONIDA SUNSET PILL (Sleek horizontal floating capsule + bottom sunset RPM hairline)
+fn render_leonida_sunset_pill(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let w = s(498.0).round() as i32;
+    let h = s(64.0).round() as i32;
+    let mut cv = Canvas::new(w, h);
+
+    let (l, t, r, b) = (s(4.0), s(4.0), w as f32 - s(4.0), h as f32 - s(4.0));
+    let rad = (b - t) * 0.5;
+    cv.fill_rrect(l, t, r, b, rad, 0x0e0e18, 0.84);
+    cv.stroke_rrect(l, t, r, b, rad, s(1.2), |px, _| lerp_col(0x3be8d0, 0xffaf91, (px / w as f32).clamp(0.0, 1.0)), 0.52);
+
+    let cy = s(30.0);
+    // Vertical hairlines separating the 4 compact sections
+    for dx in [104.0, 188.0, 336.0] {
+        cv.line(s(dx), s(16.0), s(dx), s(44.0), s(0.8), 0x323447, 0.9);
+    }
+
+    // Sec 1: Turns & Hazard
+    let (lc, ll, rc, rl, _ec, _el, hc, hl, dc, dl, _ltc, _ltl) = lamp_colors(inp, 0x52586c);
+    draw_turn_arrow(&mut cv, s(32.0), cy, k * 0.72, true, lc, ll);
+    draw_hazard_icon(&mut cv, s(56.0), cy, k * 0.72, hc, hl);
+    draw_turn_arrow(&mut cv, s(80.0), cy, k * 0.72, false, rc, rl);
+
+    // Sec 2: Headlights
+    let (lt_txt, lt_col) = headlight_tag(inp);
+    draw_headlight_icon(&mut cv, s(124.0), cy, k * 0.72, lt_col, inp.cl.high_beam, inp.cl.lights_auto);
+    cv.text(lt_txt, s(137.0), cy - s(10.0), s(182.0), cy + s(10.0), lt_col, s(9.5), 700, false, DT_LEFT);
+
+    // Sec 3: Speed + KM/H + Teal Gear pill
+    cv.text(format!("{:03}", inp.speed_display.round() as u32), s(194.0), s(11.0), s(256.0), s(48.0), 0xf8fafc, s(28.0), 800, false, DT_RIGHT);
+    cv.text(inp.unit.to_uppercase(), s(258.0), s(24.0), s(294.0), s(42.0), 0x9aa4b8, s(8.5), 700, false, DT_LEFT);
+    let (gl, gt, gr, gb) = (s(297.0), s(18.0), s(326.0), s(42.0));
+    let g_col = if inp.near_redline && inp.blink { 0xf87171 } else { 0x3be8d0 };
+    cv.fill_rrect(gl, gt, gr, gb, s(12.0), g_col, 0.18);
+    cv.text(inp.gear_str(), gl, gt, gr, gb, g_col, s(13.0), 800, false, DT_CENTER);
+
+    // Sec 4: Engine + Door + Fuel %
+    let (eng_txt, eng_col) = engine_tag(inp, true);
+    draw_engine_icon(&mut cv, s(354.0), cy, k * 0.72, eng_col);
+    cv.text(eng_txt, s(366.0), cy - s(10.0), s(392.0), cy + s(10.0), eng_col, s(9.5), 700, false, DT_LEFT);
+    draw_door_icon(&mut cv, s(404.0), cy, k * 0.72, if dl { dc } else { 0xd8e0ee }, dl);
+
+    let fuel_f = inp.fuel_shown.unwrap_or(0.0);
+    let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
+    let f_col = if low_fuel && inp.blink { 0xf87171 } else if low_fuel { 0x993333 } else { 0xf8fafc };
+    draw_fuel_icon(&mut cv, s(430.0), cy, k * 0.72, f_col);
+    cv.text(inp.fuel_pct_str(), s(440.0), cy - s(10.0), w as f32 - s(20.0), cy + s(10.0), f_col, s(10.0), 700, false, DT_RIGHT);
+
+    // Bottom 3px Sunset Gradient RPM bar (teal -> coral -> pink)
+    let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
+    draw_smooth_bar(&mut cv, s(34.0), b - s(5.0), w as f32 - s(34.0), b - s(1.5), rpm_f, 0x3be8d0, 0xff4b91, 0x242636, 0.75);
+
+    cv.finish()
+}
+
+// STYLE 20: OCEAN DRIVE ART DECO (Geometric Miami glass + teal left & coral right edge bars + gold gear)
+fn render_ocean_drive_deco(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let w = s(318.0).round() as i32;
+    let h = s(152.0).round() as i32;
+    let mut cv = Canvas::new(w, h);
+
+    let (l, t, r, b) = (s(6.0), s(6.0), w as f32 - s(6.0), h as f32 - s(6.0));
+    cv.fill_rrect(l, t, r, b, s(10.0), 0x0c0f18, 0.80);
+    // Signature Miami Art Deco accent side bars: Teal left, Coral right
+    cv.fill_rrect(l, t + s(4.0), l + s(3.0), b - s(4.0), s(1.5), 0x3be8d0, 0.96);
+    cv.fill_rrect(r - s(3.0), t + s(4.0), r, b - s(4.0), s(1.5), 0xff7e5f, 0.96);
+
+    // Top row: refined light-weight speed + KM/H left, gold underlined M gear right
+    cv.text(format!("{:03}", inp.speed_display.round() as u32), s(22.0), s(14.0), s(112.0), s(60.0), 0xf8fafc, s(42.0), 300, false, DT_LEFT);
+    cv.text(inp.unit.to_uppercase(), s(102.0), s(38.0), s(164.0), s(54.0), 0xa8b4c8, s(9.5), 600, false, DT_LEFT);
+
+    let g_col = if inp.near_redline && inp.blink { 0xf87171 } else { 0xffd166 };
+    let g_lbl = format!("{} {}", if inp.pt { "M" } else { "G" }, inp.gear_str());
+    cv.text(g_lbl, w as f32 - s(80.0), s(24.0), w as f32 - s(22.0), s(52.0), g_col, s(18.0), 700, false, DT_RIGHT);
+    cv.line(w as f32 - s(64.0), s(54.0), w as f32 - s(22.0), s(54.0), s(1.0), g_col, 0.92);
+
+    // Two clean hairline bars: RPM & COMB
+    let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
+    let rpm_col = if rpm_f > 0.82 { 0xf87171 } else if rpm_f > 0.65 { 0xff7e5f } else { 0xf8fafc };
+    cv.text("RPM", s(22.0), s(65.0), s(62.0), s(80.0), 0xa8b4c8, s(9.0), 600, false, DT_LEFT);
+    draw_smooth_bar(&mut cv, s(66.0), s(71.0), w as f32 - s(22.0), s(74.5), rpm_f, rpm_col, rpm_col, 0x2d3448, 0.85);
+
+    let fuel_f = inp.fuel_shown.unwrap_or(0.0);
+    let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
+    let f_col = if low_fuel { 0xf87171 } else { 0x3be8d0 };
+    cv.text(if inp.pt { "COMB" } else { "FUEL" }, s(22.0), s(84.0), s(62.0), s(99.0), 0xa8b4c8, s(9.0), 600, false, DT_LEFT);
+    draw_smooth_bar(&mut cv, s(66.0), s(90.0), w as f32 - s(60.0), s(93.5), fuel_f, f_col, f_col, 0x2d3448, 0.85);
+    cv.text(inp.fuel_pct_str(), w as f32 - s(56.0), s(83.0), w as f32 - s(22.0), s(100.0), if low_fuel { 0xf87171 } else { 0xe2e8f0 }, s(9.5), 700, false, DT_RIGHT);
+
+    // Bottom icon bar
+    cv.line(s(22.0), s(108.0), w as f32 - s(22.0), s(108.0), s(0.8), 0x293044, 0.9);
+    let (lc, ll, rc, rl, _ec, _el, hc, hl, dc, dl, _ltc, _ltl) = lamp_colors(inp, 0x525c72);
+    let ry = s(126.0);
+    draw_turn_arrow(&mut cv, s(32.0), ry, k * 0.72, true, lc, ll);
+    draw_hazard_icon(&mut cv, s(54.0), ry, k * 0.72, hc, hl);
+    draw_turn_arrow(&mut cv, s(76.0), ry, k * 0.72, false, rc, rl);
+
+    let (lt_txt, lt_col) = headlight_tag(inp);
+    draw_headlight_icon(&mut cv, s(126.0), ry, k * 0.72, lt_col, inp.cl.high_beam, inp.cl.lights_auto);
+    cv.text(lt_txt, s(139.0), ry - s(9.0), s(192.0), ry + s(9.0), lt_col, s(9.0), 700, false, DT_LEFT);
+
+    let (eng_txt, eng_col) = engine_tag(inp, true);
+    draw_engine_icon(&mut cv, s(212.0), ry, k * 0.72, eng_col);
+    cv.text(eng_txt, s(224.0), ry - s(9.0), s(258.0), ry + s(9.0), eng_col, s(9.0), 700, false, DT_LEFT);
+
+    draw_door_icon(&mut cv, w as f32 - s(30.0), ry, k * 0.72, if dl { dc } else { 0xd8e0ee }, dl);
+
+    cv.finish()
+}
+
+// STYLE 21: ZERO-CLUTTER CONTEXTUAL (Minimal permanent core + dynamic top alert chips when active)
+fn render_zero_clutter_ctx(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let w = s(304.0).round() as i32;
+    let h = s(98.0).round() as i32;
+    let mut cv = Canvas::new(w, h);
+
+    // Collect contextual alert chips (ONLY shown when active!)
+    let mut chips: Vec<(&str, u32)> = Vec::new();
+    if inp.cl.hazards {
+        if inp.blink {
+            chips.push((if inp.pt { "▲ ALERTA" } else { "▲ HAZARD" }, 0xf87171));
+        }
+    } else if inp.cl.ind_left {
+        if inp.blink {
+            chips.push((if inp.pt { "◀ ESQ" } else { "◀ LEFT" }, 0x4ade80));
+        }
+    } else if inp.cl.ind_right {
+        if inp.blink {
+            chips.push((if inp.pt { "DIR ▶" } else { "RIGHT ▶" }, 0x4ade80));
+        }
+    }
+    if inp.cl.high_beam {
+        chips.push((if inp.pt { "ALTO" } else { "HIGH" }, 0x60a5fa));
+    }
+    if inp.cl.door_open {
+        chips.push((if inp.pt { "PORTA" } else { "DOOR" }, 0xfbbf24));
+    }
+    if !inp.cl.engine_on || inp.cl.engine_health < 0.65 {
+        let col = if !inp.cl.engine_on || inp.cl.engine_health < 0.35 { 0xf87171 } else { 0xfbbf24 };
+        chips.push((if inp.pt { "MOTOR !" } else { "ENG !" }, col));
+    }
+    let fuel_f = inp.fuel_shown.unwrap_or(0.0);
+    let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
+    if low_fuel {
+        chips.push((if inp.pt { "COMB." } else { "FUEL" }, 0xf87171));
+    }
+
+    // Draw active chips right-aligned above the core pill (max 3 chips fit cleanly)
+    let mut rx = w as f32 - s(8.0);
+    for (lbl, col) in chips.into_iter().take(3) {
+        let cw = s(22.0 + lbl.chars().count() as f32 * 6.4);
+        let cx0 = (rx - cw).max(s(8.0));
+        cv.fill_rrect(cx0, s(6.0), rx, s(28.0), s(11.0), 0x0c0e16, 0.84);
+        cv.stroke_rrect(cx0, s(6.0), rx, s(28.0), s(11.0), s(1.0), |_, _| col, 0.72);
+        cv.text(lbl, cx0, s(6.0), rx, s(28.0), col, s(9.5), 700, false, DT_CENTER);
+        rx = cx0 - s(6.0);
+        if rx < s(54.0) {
+            break;
+        }
+    }
+
+    // Permanent ultra-compact core capsule
+    let (cl, ct, cr, cb) = (s(8.0), s(36.0), w as f32 - s(8.0), h as f32 - s(6.0));
+    cv.fill_rrect(cl, ct, cr, cb, s(14.0), 0x0c0e16, 0.74);
+    cv.stroke_rrect(cl, ct, cr, cb, s(14.0), s(0.9), |_, _| 0x333a4e, 0.70);
+
+    cv.text(format!("{:03}", inp.speed_display.round() as u32), cl + s(12.0), ct + s(6.0), cl + s(92.0), cb - s(6.0), 0xf8fafc, s(34.0), 700, false, DT_LEFT);
+    cv.text(inp.unit.to_uppercase(), cl + s(82.0), ct + s(27.0), cl + s(132.0), cb - s(10.0), 0xa0aec0, s(8.5), 700, false, DT_LEFT);
+
+    // Right meta column: M:4 + mini headlight + fuel % over hairline RPM bar
+    let mx0 = cl + s(146.0);
+    let mx1 = cr - s(12.0);
+    let g_col = if inp.near_redline && inp.blink { 0xf87171 } else { 0x3be8d0 };
+    cv.text(format!("{}: {}", if inp.pt { "M" } else { "G" }, inp.gear_str()), mx0, ct + s(11.0), mx0 + s(38.0), ct + s(31.0), g_col, s(11.5), 800, false, DT_LEFT);
+
+    let (_lt_txt, lt_col) = headlight_tag(inp);
+    draw_headlight_icon(&mut cv, mx0 + s(50.0), ct + s(21.0), k * 0.65, lt_col, inp.cl.high_beam, inp.cl.lights_auto);
+
+    let f_col = if low_fuel { 0xf87171 } else { 0xf8fafc };
+    draw_fuel_icon(&mut cv, mx0 + s(78.0), ct + s(21.0), k * 0.65, f_col);
+    cv.text(inp.fuel_pct_str(), mx0 + s(86.0), ct + s(11.0), mx1, ct + s(31.0), f_col, s(10.0), 700, false, DT_RIGHT);
+
+    let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
+    let rpm_col = if rpm_f > 0.82 { 0xf87171 } else if rpm_f > 0.65 { 0xff7e5f } else { 0xf8fafc };
+    draw_smooth_bar(&mut cv, mx0, ct + s(39.0), mx1, ct + s(42.5), rpm_f, rpm_col, rpm_col, 0x2d3448, 0.85);
+
+    cv.finish()
 }
 #[cfg(test)]
 mod tests {
