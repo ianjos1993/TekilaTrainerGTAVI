@@ -74,6 +74,9 @@ enum HitAction {
     PickWepCat(Option<WeaponIcon>),
     Cmd(DashCmd),
     StartDrag,
+    ConfirmRun(usize),
+    CancelConfirm,
+    ModalNoop,
 }
 
 #[derive(Clone)]
@@ -116,6 +119,7 @@ struct DashState {
     fps: u32,
     fps_frames: u32,
     fps_t: Option<std::time::Instant>,
+    confirm_action: Option<usize>,
 }
 
 static STATE: Mutex<DashState> = Mutex::new(DashState {
@@ -147,6 +151,7 @@ static STATE: Mutex<DashState> = Mutex::new(DashState {
     fps: 0,
     fps_frames: 0,
     fps_t: None,
+    confirm_action: None,
 });
 
 static QUEUE: Mutex<VecDeque<DashCmd>> = Mutex::new(VecDeque::new());
@@ -169,6 +174,7 @@ pub fn on_close() {
         st.dragging = false;
         st.veh_drop_open = false;
         st.wep_drop_open = false;
+        st.confirm_action = None;
         st.hover_x = -1;
         st.hover_y = -1;
         st.tooltip.clear();
@@ -198,6 +204,7 @@ pub fn on_open() {
         st.dirty = true;
         st.veh_drop_open = false;
         st.wep_drop_open = false;
+        st.confirm_action = None;
         if st.tab == 3 {
             QUEUE.lock().unwrap().push_back(DashCmd::RefreshBody);
         }
@@ -249,6 +256,9 @@ pub fn on_mouse_up() {
 
 pub fn on_mouse_wheel(delta: i32) {
     let mut st = STATE.lock().unwrap();
+    if st.confirm_action.is_some() {
+        return;
+    }
     let step = if delta > 0 { -56 } else { 56 };
     st.scroll = (st.scroll + step).clamp(0, st.max_scroll.max(0));
     st.dirty = true;
@@ -266,6 +276,7 @@ pub fn on_mouse_down(x: i32, y: i32, screen_x: i32, screen_y: i32, win_x: i32, w
     let Some(act) = hit else {
         st.veh_drop_open = false;
         st.wep_drop_open = false;
+        st.confirm_action = None;
         st.focus = FocusInput::None;
         sync_typing(st.focus);
         return;
@@ -347,11 +358,24 @@ pub fn on_mouse_down(x: i32, y: i32, screen_x: i32, screen_y: i32, win_x: i32, w
             st.veh_drop_open = false;
             st.wep_drop_open = false;
         }
+        HitAction::Cmd(DashCmd::RunAction(33)) => {
+            st.veh_drop_open = false;
+            st.wep_drop_open = false;
+            st.confirm_action = Some(33);
+        }
         HitAction::Cmd(cmd) => {
             st.veh_drop_open = false;
             st.wep_drop_open = false;
             QUEUE.lock().unwrap().push_back(cmd);
         }
+        HitAction::ConfirmRun(id) => {
+            st.confirm_action = None;
+            QUEUE.lock().unwrap().push_back(DashCmd::RunAction(id));
+        }
+        HitAction::CancelConfirm => {
+            st.confirm_action = None;
+        }
+        HitAction::ModalNoop => {}
     }
 }
 
@@ -360,6 +384,11 @@ pub fn on_key_down(vk: u16) -> bool {
     match vk {
         0x1B => {
             // ESC
+            if st.confirm_action.is_some() {
+                st.confirm_action = None;
+                st.dirty = true;
+                return true;
+            }
             if st.veh_drop_open || st.wep_drop_open {
                 st.veh_drop_open = false;
                 st.wep_drop_open = false;
@@ -374,6 +403,15 @@ pub fn on_key_down(vk: u16) -> bool {
             }
             QUEUE.lock().unwrap().push_back(DashCmd::CloseMenu);
             true
+        }
+        0x0D => {
+            // Enter confirms an open modal dialog
+            if let Some(id) = st.confirm_action.take() {
+                QUEUE.lock().unwrap().push_back(DashCmd::RunAction(id));
+                st.dirty = true;
+                return true;
+            }
+            false
         }
         0x08 => {
             // Backspace
@@ -400,6 +438,9 @@ pub fn on_char(ch: char) {
         return;
     }
     let mut st = STATE.lock().unwrap();
+    if st.confirm_action.is_some() {
+        return;
+    }
     let target = match st.focus {
         FocusInput::Global => Some(&mut st.global_q),
         FocusInput::Vehicle => Some(&mut st.veh_q),
@@ -683,6 +724,7 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         weapons_cache,
         tooltip,
         fps,
+        confirm_action,
     ) = {
         let mut st = STATE.lock().unwrap();
         st.last_w = w;
@@ -715,6 +757,7 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             st.weapons_cache.clone(),
             st.tooltip.clone(),
             st.fps,
+            st.confirm_action,
         )
     };
 
@@ -1056,15 +1099,6 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
     fill_hgrad(&mut px, w, h, side_w + 1, h - foot_h, w - side_w - 2, 1, MAGENTA, CYAN);
 
     let max_scroll = (content_h - ch).max(0);
-    {
-        let mut st = STATE.lock().unwrap();
-        st.max_scroll = max_scroll;
-        if st.scroll > max_scroll {
-            st.scroll = max_scroll;
-        }
-        st.hits = hits;
-        st.dirty = false;
-    }
 
     // Scrollbar indicator if scrollable
     if max_scroll > 0 {
@@ -1094,6 +1128,111 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         size: 0,
         align: DT_LEFT,
     });
+
+    // 6b. Confirmation modal overlay (e.g. Max out vehicle upgrades)
+    let mut modal_clip: Option<(usize, i32, i32, i32, i32)> = None;
+    if let Some(act_id) = confirm_action {
+        let dim_rgb = |c: u32, mul: f32| -> u32 {
+            let r = (((c >> 16) & 0xff) as f32 * mul) as u32;
+            let g = (((c >> 8) & 0xff) as f32 * mul) as u32;
+            let b = ((c & 0xff) as f32 * mul) as u32;
+            (r << 16) | (g << 8) | b
+        };
+        for p in px.iter_mut() {
+            let a = *p & 0xff00_0000;
+            if a != 0 {
+                *p = a | dim_rgb(*p & 0x00ff_ffff, 0.34);
+            }
+        }
+        for td in texts.iter_mut() {
+            td.rgb = dim_rgb(td.rgb, 0.38);
+        }
+
+        let mw = s(436);
+        let mh = s(192);
+        let mx = (w - mw) / 2;
+        let my = (h - mh) / 2;
+        modal_clip = Some((texts.len(), mx, my, mw, mh));
+
+        // Neon outer glow + modal card + gradient top accent bar
+        fill_round_rect(&mut px, w, h, mx - s(2), my - s(2), mw + s(4), mh + s(4), s(16), 0x001D_0D38, Some(MAGENTA));
+        fill_round_rect(&mut px, w, h, mx, my, mw, mh, s(14), 0x0011_0B24, Some(CYAN));
+        fill_hgrad(&mut px, w, h, mx + s(18), my + s(1), mw - s(36), s(3), MAGENTA, CYAN);
+
+        let title = if pt { "Confirmar upgrade máximo?" } else { "Confirm max upgrades?" };
+        let line1 = if pt { "Isso aplicará todos os upgrades de desempenho e" } else { "This will apply all performance and visual" };
+        let line2 = if pt { "visuais máximos no veículo atual." } else { "max upgrades to your current vehicle." };
+        texts.push(TextDraw {
+            text: title.into(),
+            rect: RECT { left: mx + s(24), top: my + s(22), right: mx + mw - s(24), bottom: my + s(50) },
+            rgb: TEXT_HI,
+            size: 2,
+            align: DT_CENTER,
+        });
+        texts.push(TextDraw {
+            text: line1.into(),
+            rect: RECT { left: mx + s(24), top: my + s(60), right: mx + mw - s(24), bottom: my + s(82) },
+            rgb: TEXT_MID,
+            size: 0,
+            align: DT_CENTER,
+        });
+        texts.push(TextDraw {
+            text: line2.into(),
+            rect: RECT { left: mx + s(24), top: my + s(82), right: mx + mw - s(24), bottom: my + s(104) },
+            rgb: TEXT_MID,
+            size: 0,
+            align: DT_CENTER,
+        });
+
+        let by = my + mh - s(52);
+        let bh_btn = s(34);
+        let bw1 = (mw - s(60)) / 2;
+        let bx1 = mx + s(24);
+        let bx2 = bx1 + bw1 + s(12);
+        let bw2 = mw - s(60) - bw1;
+
+        let c_hov = is_hov(bx1, by, bw1, bh_btn);
+        let ok_hov = is_hov(bx2, by, bw2, bh_btn);
+
+        fill_round_rect(&mut px, w, h, bx1, by, bw1, bh_btn, s(8), if c_hov { BG_CARD_HOV } else { BG_PILL }, Some(if c_hov { TEXT_HI } else { BORDER_SUBTLE }));
+        texts.push(TextDraw {
+            text: if pt { "Cancelar (Esc)" } else { "Cancel (Esc)" }.into(),
+            rect: RECT { left: bx1 + s(6), top: by, right: bx1 + bw1 - s(6), bottom: by + bh_btn },
+            rgb: TEXT_HI,
+            size: 4,
+            align: DT_CENTER,
+        });
+
+        if ok_hov {
+            fill_round_grad(&mut px, w, h, bx2, by, bw2, bh_btn, s(8), CYAN, MAGENTA);
+        } else {
+            fill_round_grad(&mut px, w, h, bx2, by, bw2, bh_btn, s(8), MAGENTA, CORAL);
+        }
+        texts.push(TextDraw {
+            text: if pt { "Sim, aplicar" } else { "Yes, apply" }.into(),
+            rect: RECT { left: bx2 + s(6), top: by, right: bx2 + bw2 - s(6), bottom: by + bh_btn },
+            rgb: 0x00FF_FFFF,
+            size: 4,
+            align: DT_CENTER,
+        });
+
+        // Replace hitboxes while modal is active so clicks never leak behind it.
+        hits.clear();
+        hits.push(HitBox { x: 0, y: 0, w, h, action: HitAction::CancelConfirm, tooltip: String::new(), overlay_layer: true });
+        hits.push(HitBox { x: mx, y: my, w: mw, h: mh, action: HitAction::ModalNoop, tooltip: String::new(), overlay_layer: true });
+        hits.push(HitBox { x: bx1, y: by, w: bw1, h: bh_btn, action: HitAction::CancelConfirm, tooltip: String::new(), overlay_layer: true });
+        hits.push(HitBox { x: bx2, y: by, w: bw2, h: bh_btn, action: HitAction::ConfirmRun(act_id), tooltip: String::new(), overlay_layer: true });
+    }
+
+    {
+        let mut st = STATE.lock().unwrap();
+        st.max_scroll = max_scroll;
+        if st.scroll > max_scroll {
+            st.scroll = max_scroll;
+        }
+        st.hits = hits;
+        st.dirty = false;
+    }
 
     // 7. Paint all text via GDI into DIBSection, then premultiply alpha for UpdateLayeredWindow!
     unsafe {
@@ -1136,9 +1275,15 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         let fonts = [mk_font(13, 500), mk_font(15, 500), mk_font(15, 700), mk_font(20, 700), mk_font(12, 700)];
         for (ti, td) in texts.iter().enumerate() {
             let clipped = scroll_clip.filter(|&(t0, t1, _, _)| ti >= t0 && ti < t1);
-            let saved = if let Some((_, _, cy0, cy1)) = clipped {
+            let modal_exc = modal_clip.filter(|&(t_start, _, _, _, _)| ti < t_start);
+            let saved = if clipped.is_some() || modal_exc.is_some() {
                 let sv = SaveDC(dc);
-                IntersectClipRect(dc, side_w + 1, cy0, w - 1, cy1);
+                if let Some((_, _, cy0, cy1)) = clipped {
+                    IntersectClipRect(dc, side_w + 1, cy0, w - 1, cy1);
+                }
+                if let Some((_, mx, my, mw, mh)) = modal_exc {
+                    ExcludeClipRect(dc, mx, my, mx + mw, my + mh);
+                }
                 Some(sv)
             } else {
                 None
@@ -1438,6 +1583,46 @@ fn paint_vehicles_tab(
         hits.push(HitBox { x: sx, y, w: sw, h: sh, action: HitAction::SubTab(idx), tooltip: String::new(), overlay_layer: false });
         sx += sw + s(8);
     }
+
+    // Quick Unlimited Nitro toggle on the right of Row 2
+    let nitro_on = crate::toggles::is_on(7);
+    let nw = s(184);
+    let nx = cx + cw - nw;
+    let nhov = hx >= nx && hx < nx + nw && hy >= y && hy < y + sh;
+    fill_round_rect(
+        px,
+        bw,
+        bh,
+        nx,
+        y,
+        nw,
+        sh,
+        s(7),
+        if nhov { BG_CARD_HOV } else { BG_CARD },
+        Some(if nitro_on || nhov { CYAN } else { BORDER_SUBTLE }),
+    );
+    texts.push(TextDraw {
+        text: if pt { "Nitro infinito" } else { "Unlimited Nitro" }.into(),
+        rect: RECT { left: nx + s(10), top: y, right: nx + nw - s(64), bottom: y + sh },
+        rgb: if nitro_on { CYAN } else { TEXT_HI },
+        size: 0,
+        align: DT_LEFT,
+    });
+    draw_pill_toggle(px, bw, bh, texts, nx + nw - s(62), y + s(4), s(56), sh - s(8), nitro_on, &s);
+    hits.push(HitBox {
+        x: nx,
+        y,
+        w: nw,
+        h: sh,
+        action: HitAction::Cmd(DashCmd::RunAction(TOGGLE + 7)),
+        tooltip: if pt {
+            "Instala e mantém o nitro do veículo sempre cheio (infinito)".into()
+        } else {
+            "Fits nitrous kit and keeps vehicle nitrous always full".into()
+        },
+        overlay_layer: false,
+    });
+
     y += sh + s(10);
 
     // A real rendered preview keeps the style selector easy to compare without entering the game.
@@ -2410,4 +2595,55 @@ fn paint_global_search(
 
     *scroll_clip = Some((t_start, texts.len(), clip_top, clip_bot));
     (y + scroll - cy) + s(16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_upgrades_requires_confirmation_and_supports_cancel_and_confirm() {
+        // Render Vehicles tab once so hitboxes are populated
+        STATE.lock().unwrap().tab = 2;
+        STATE.lock().unwrap().confirm_action = None;
+        QUEUE.lock().unwrap().clear();
+        let _ = render(1080).expect("render vehicles tab");
+
+        // Find the Max out (action 33) button hitbox
+        let hb = {
+            let st = STATE.lock().unwrap();
+            st.hits
+                .iter()
+                .find(|h| matches!(h.action, HitAction::Cmd(DashCmd::RunAction(33))))
+                .cloned()
+                .expect("Max out button hitbox should exist on Vehicles tab")
+        };
+
+        // Clicking it must NOT queue RunAction(33) immediately — it opens confirmation modal
+        on_mouse_down(hb.x + 4, hb.y + 4, 0, 0, 0, 0);
+        assert_eq!(STATE.lock().unwrap().confirm_action, Some(33));
+        assert!(QUEUE.lock().unwrap().is_empty());
+
+        // ESC dismisses modal without closing menu
+        assert!(on_key_down(0x1B));
+        assert_eq!(STATE.lock().unwrap().confirm_action, None);
+        assert!(QUEUE.lock().unwrap().is_empty());
+
+        // Clicking again -> rendering modal -> clicking ConfirmRun(33) queues RunAction(33)
+        let _ = render(1080).unwrap();
+        on_mouse_down(hb.x + 4, hb.y + 4, 0, 0, 0, 0);
+        assert_eq!(STATE.lock().unwrap().confirm_action, Some(33));
+        let _ = render(1080).unwrap();
+        let ok_hb = {
+            let st = STATE.lock().unwrap();
+            st.hits
+                .iter()
+                .find(|h| matches!(h.action, HitAction::ConfirmRun(33)))
+                .cloned()
+                .expect("ConfirmRun(33) button should exist inside modal")
+        };
+        on_mouse_down(ok_hb.x + 4, ok_hb.y + 4, 0, 0, 0, 0);
+        assert_eq!(STATE.lock().unwrap().confirm_action, None);
+        assert!(matches!(QUEUE.lock().unwrap().pop_front(), Some(DashCmd::RunAction(33))));
+    }
 }

@@ -434,6 +434,38 @@ impl SpeedoInput<'_> {
             "OFF".into()
         }
     }
+
+    fn nitro_frac(&self) -> f32 {
+        if self.cl.nitrous {
+            1.0
+        } else {
+            self.cl.nitrous_level.unwrap_or(0.0).clamp(0.0, 1.0)
+        }
+    }
+
+    fn has_nitro(&self) -> bool {
+        self.cl.nitrous || self.cl.nitrous_level.is_some()
+    }
+
+    fn nitro_pct_str(&self) -> String {
+        if self.cl.nitrous {
+            "∞100%".into()
+        } else if let Some(f) = self.cl.nitrous_level {
+            format!("{}%", (f * 100.0).clamp(0.0, 100.0).round() as u32)
+        } else {
+            "--".into()
+        }
+    }
+
+    fn nitro_short_str(&self) -> String {
+        if self.cl.nitrous {
+            "∞".into()
+        } else if let Some(f) = self.cl.nitrous_level {
+            format!("{}%", (f * 100.0).clamp(0.0, 100.0).round() as u32)
+        } else {
+            "--".into()
+        }
+    }
 }
 
 /// Dispatches styles 1..=14. Returns `None` for style 0 (handled by Classic renderer).
@@ -539,19 +571,36 @@ fn append_status_strip(
         }
     }
 
-    let mid = w as f32 * 0.5;
     let fuel = inp.fuel_shown.unwrap_or(0.0).clamp(0.0, 1.0);
+    let nitro = inp.nitro_frac();
+    let has_nos = inp.has_nitro();
     let engine = inp.cl.engine_health.clamp(0.0, 1.0);
     let fuel_low = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel <= 0.20;
     let eng_bad = !inp.cl.engine_on || engine < 0.35;
     let bar_y = s(51.0);
-    let pad = s(18.0);
-    strip.text(if inp.pt { "COMB." } else { "FUEL" }, pad, s(31.0), pad + s(54.0), s(47.0), lbl_c, s(9.0), 700, false, DT_LEFT);
-    strip.text(inp.fuel_pct_str(), pad + s(54.0), s(31.0), mid - s(8.0), s(47.0), if fuel_low { 0xff3b5c } else { val_c }, s(9.5), 700, false, DT_RIGHT);
-    strip.seg_bar(pad, bar_y, mid - s(8.0), bar_y + s(5.5), 10, s(2.0), 0.0, fuel, |f| if fuel_low { 0xff3b5c } else { lerp_col(bar0, bar1, f) }, trk);
-    strip.text(if inp.pt { "MOTOR" } else { "ENGINE" }, mid + s(8.0), s(31.0), mid + s(64.0), s(47.0), lbl_c, s(9.0), 700, false, DT_LEFT);
-    strip.text(inp.eng_pct_str(), mid + s(64.0), s(31.0), w as f32 - pad, s(47.0), if eng_bad { 0xff5252 } else { val_c }, s(9.5), 700, false, DT_RIGHT);
-    strip.seg_bar(mid + s(8.0), bar_y, w as f32 - pad, bar_y + s(5.5), 10, s(2.0), 0.0, engine, |f| if eng_bad { 0xff3b5c } else if engine < 0.65 { 0xffb020 } else { lerp_col(bar0, bar1, f) }, trk);
+    let pad = s(14.0);
+    let gap = s(10.0);
+    let col_w = (w as f32 - pad * 2.0 - gap * 2.0) / 3.0;
+    let c0_l = pad;
+    let c0_r = c0_l + col_w;
+    let c1_l = c0_r + gap;
+    let c1_r = c1_l + col_w;
+    let c2_l = c1_r + gap;
+    let c2_r = w as f32 - pad;
+
+    strip.text(if inp.pt { "COMB." } else { "FUEL" }, c0_l, s(31.0), c0_l + s(46.0), s(47.0), lbl_c, s(8.5), 700, false, DT_LEFT);
+    strip.text(inp.fuel_pct_str(), c0_l + s(40.0), s(31.0), c0_r, s(47.0), if fuel_low { 0xff3b5c } else { val_c }, s(9.0), 700, false, DT_RIGHT);
+    strip.seg_bar(c0_l, bar_y, c0_r, bar_y + s(5.5), 8, s(1.8), 0.0, fuel, |f| if fuel_low { 0xff3b5c } else { lerp_col(bar0, bar1, f) }, trk);
+
+    let nos_lbl_c = if has_nos { 0x38bdf8 } else { lbl_c };
+    let nos_val_c = if has_nos { 0x7dd3fc } else { lbl_c };
+    strip.text("NITRO", c1_l, s(31.0), c1_l + s(44.0), s(47.0), nos_lbl_c, s(8.5), 700, false, DT_LEFT);
+    strip.text(inp.nitro_short_str(), c1_l + s(40.0), s(31.0), c1_r, s(47.0), nos_val_c, s(9.0), 700, false, DT_RIGHT);
+    strip.seg_bar(c1_l, bar_y, c1_r, bar_y + s(5.5), 8, s(1.8), 0.0, nitro, |f| lerp_col(0x00e5ff, 0xa855f7, f), trk);
+
+    strip.text(if inp.pt { "MOTOR" } else { "ENG" }, c2_l, s(31.0), c2_l + s(46.0), s(47.0), lbl_c, s(8.5), 700, false, DT_LEFT);
+    strip.text(inp.eng_pct_str(), c2_l + s(40.0), s(31.0), c2_r, s(47.0), if eng_bad { 0xff5252 } else { val_c }, s(9.0), 700, false, DT_RIGHT);
+    strip.seg_bar(c2_l, bar_y, c2_r, bar_y + s(5.5), 8, s(1.8), 0.0, engine, |f| if eng_bad { 0xff3b5c } else if engine < 0.65 { 0xffb020 } else { lerp_col(bar0, bar1, f) }, trk);
 
     let (_, _, status) = strip.finish()?;
     let out_h = h + sh;
@@ -587,7 +636,7 @@ pub fn render_preview(idx: usize, client_h: i32, pt: bool) -> Option<(i32, i32, 
         fuel: Some(0.72), infinite_fuel: false, rpm: Some(3200.0), max_rpm: 7000.0,
         gear: 3, engine_health: 0.92, tank_health: 0.96, engine_on: true,
         door_open: false, ind_left: false, ind_right: false, hazards: false,
-        lights_auto: true, lights_on: true, high_beam: false, nitrous: false,
+        lights_auto: true, lights_on: true, high_beam: false, nitrous: false, nitrous_level: Some(0.68),
     };
     let input = SpeedoInput {
         client_h, speed_display: 86.0, speed_kmh: 86.0, top_kmh: 260.0, shown_kmh: 86.0,
@@ -1172,6 +1221,13 @@ fn draw_fuel_icon(cv: &mut Canvas, cx: f32, cy: f32, sc: f32, col: u32) {
     cv.line(cx + 5.2 * sc, cy + 1.5 * sc, cx + 4.5 * sc, cy + 4.5 * sc, 0.9 * sc, col, 0.95);
 }
 
+fn draw_nitro_icon(cv: &mut Canvas, cx: f32, cy: f32, sc: f32, col: u32) {
+    // Crisp lightning bolt icon for Nitrous / NOS
+    cv.line(cx + 1.6 * sc, cy - 6.0 * sc, cx - 3.2 * sc, cy + 0.4 * sc, 1.35 * sc, col, 0.96);
+    cv.line(cx - 3.2 * sc, cy + 0.4 * sc, cx + 2.6 * sc, cy + 0.4 * sc, 1.25 * sc, col, 0.96);
+    cv.line(cx + 2.6 * sc, cy + 0.4 * sc, cx - 1.6 * sc, cy + 6.0 * sc, 1.35 * sc, col, 0.96);
+}
+
 fn draw_engine_icon(cv: &mut Canvas, cx: f32, cy: f32, sc: f32, col: u32) {
     cv.fill_rrect(cx - 5.5 * sc, cy - 3.5 * sc, cx + 5.0 * sc, cy + 4.5 * sc, 1.3 * sc, col, 0.95);
     cv.fill_rrect(cx - 2.5 * sc, cy - 5.8 * sc, cx + 2.2 * sc, cy - 3.0 * sc, 0.7 * sc, col, 0.95);
@@ -1391,7 +1447,7 @@ fn render_vice_city(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
     let w = s(370.0).round() as i32;
-    let h = s(316.0).round() as i32;
+    let h = s(340.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
     // Lower neon glass card + upper dual-dial pod backing
@@ -1528,28 +1584,36 @@ fn render_vice_city(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let gear_col = if inp.near_redline && inp.blink { 0xff2455 } else if inp.cl.gear == GEAR_PARK { 0xffd23f } else if inp.cl.gear == GEAR_REVERSE { 0xff3b6b } else { 0xffffff };
     cv.text(inp.gear_str(), gx0, gy0, gx1, gy1, gear_col, s(26.0), 800, true, DT_CENTER);
 
-    // --- SEGMENTED FUEL & ENGINE BARS ---
+    // --- SEGMENTED FUEL, ENGINE & NITRO BARS ---
     let bar_l = s(112.0);
     let bar_r = w as f32 - s(66.0);
-    let row1_y = s(212.0);
-    let row2_y = s(238.0);
+    let row1_y = s(210.0);
+    let row2_y = s(234.0);
+    let row3_y = s(258.0);
     let fuel_f = inp.fuel_shown.unwrap_or(0.0);
     let eng_f = inp.cl.engine_health.clamp(0.0, 1.0);
+    let nos_f = inp.nitro_frac();
     draw_fuel_icon(&mut cv, s(32.0), row1_y + s(6.0), k * 1.05, 0x00e5ff);
     cv.text(if inp.pt { "COMB." } else { "FUEL" }, s(46.0), row1_y - s(3.0), s(106.0), row1_y + s(16.0), 0xdbeeff, s(11.0), 700, false, DT_LEFT);
-    cv.seg_bar(bar_l, row1_y, bar_r, row1_y + s(12.0), 10, s(3.0), s(4.0), fuel_f, |f| lerp_col(0x00e5ff, 0x2ee6a6, f), 0x2c1b44);
-    cv.text(inp.fuel_pct_str(), bar_r + s(6.0), row1_y - s(3.0), card_r - s(10.0), row1_y + s(16.0), 0xffffff, s(12.5), 700, false, DT_RIGHT);
+    cv.seg_bar(bar_l, row1_y, bar_r, row1_y + s(11.0), 10, s(3.0), s(4.0), fuel_f, |f| lerp_col(0x00e5ff, 0x2ee6a6, f), 0x2c1b44);
+    cv.text(inp.fuel_pct_str(), bar_r + s(6.0), row1_y - s(3.0), card_r - s(10.0), row1_y + s(16.0), 0xffffff, s(12.0), 700, false, DT_RIGHT);
 
     let eng_bar_col = if !inp.cl.engine_on { 0xff9f1c } else if eng_f < 0.35 { 0xff2455 } else if eng_f < 0.65 { 0xffb020 } else { 0x00ff9d };
     draw_engine_icon(&mut cv, s(32.0), row2_y + s(6.0), k * 1.0, eng_bar_col);
     cv.text(if inp.pt { "MOTOR" } else { "ENG" }, s(46.0), row2_y - s(3.0), s(106.0), row2_y + s(16.0), 0xdbeeff, s(11.0), 700, false, DT_LEFT);
-    cv.seg_bar(bar_l, row2_y, bar_r, row2_y + s(12.0), 10, s(3.0), s(4.0), eng_f, |_| eng_bar_col, 0x2c1b44);
-    cv.text(inp.eng_pct_str(), bar_r + s(6.0), row2_y - s(3.0), card_r - s(10.0), row2_y + s(16.0), 0xffffff, s(12.5), 700, false, DT_RIGHT);
+    cv.seg_bar(bar_l, row2_y, bar_r, row2_y + s(11.0), 10, s(3.0), s(4.0), eng_f, |_| eng_bar_col, 0x2c1b44);
+    cv.text(inp.eng_pct_str(), bar_r + s(6.0), row2_y - s(3.0), card_r - s(10.0), row2_y + s(16.0), 0xffffff, s(12.0), 700, false, DT_RIGHT);
+
+    let nos_ic_col = if inp.has_nitro() { 0x38bdf8 } else { 0x5c4f82 };
+    draw_nitro_icon(&mut cv, s(32.0), row3_y + s(6.0), k * 1.0, nos_ic_col);
+    cv.text("NITRO", s(46.0), row3_y - s(3.0), s(106.0), row3_y + s(16.0), if inp.has_nitro() { 0xbae6fd } else { 0x7c6fa0 }, s(11.0), 700, false, DT_LEFT);
+    cv.seg_bar(bar_l, row3_y, bar_r, row3_y + s(11.0), 10, s(3.0), s(4.0), nos_f, |f| lerp_col(0x00e5ff, 0xa855f7, f), 0x2c1b44);
+    cv.text(inp.nitro_pct_str(), bar_r + s(6.0), row3_y - s(3.0), card_r - s(10.0), row3_y + s(16.0), if inp.has_nitro() { 0x7dd3fc } else { 0x7c6fa0 }, s(12.0), 700, false, DT_RIGHT);
 
     // --- BOTTOM STATUS ICON TRAY ---
-    let tray_y = s(264.0);
+    let tray_y = s(286.0);
     cv.line(card_l + s(14.0), tray_y, card_r - s(14.0), tray_y, s(0.8), 0x3b2663, 0.8);
-    let icy = s(285.0);
+    let icy = s(308.0);
     let (lc, ll, rc, rl, ec, el, hc, hl, dc, dl, ltc, ltl) = lamp_colors(inp, 0x3a2c5a);
     draw_car_side_silhouette(&mut cv, s(64.0), icy - s(2.0), k * 1.0, 0xe8e4ff);
     cv.line(s(112.0), tray_y + s(8.0), s(112.0), card_b - s(8.0), s(0.8), 0x3b2663, 0.7);
@@ -1573,7 +1637,7 @@ fn render_oem_digital(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
     let w = s(370.0).round() as i32;
-    let h = s(294.0).round() as i32;
+    let h = s(320.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
     let (l, t, r, b) = (s(6.0), s(6.0), w as f32 - s(6.0), h as f32 - s(6.0));
@@ -1632,22 +1696,30 @@ fn render_oem_digital(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let fuel_col = if fuel_f <= 0.20 && inp.fuel_shown.is_some() && !inp.cl.infinite_fuel { 0xff5252 } else if fuel_f <= 0.40 && inp.fuel_shown.is_some() { 0xffb020 } else { 0xeaf0f6 };
     let eng_col = if !inp.cl.engine_on || eng_f < 0.65 { 0xffb020 } else { 0xeaf0f6 };
 
-    let r1y = d2 + s(14.0);
-    let r2y = d2 + s(42.0);
+    let r1y = d2 + s(12.0);
+    let r2y = d2 + s(38.0);
+    let r3y = d2 + s(64.0);
+    let nos_f = inp.nitro_frac();
+    let nos_col = if inp.has_nitro() { 0x38bdf8 } else { 0x5c6678 };
     draw_fuel_icon(&mut cv, s(32.0), r1y + s(6.0), k * 1.0, fuel_col);
     cv.text(if inp.pt { "COMB." } else { "FUEL" }, s(46.0), r1y - s(3.0), s(102.0), r1y + s(16.0), 0xcad2dc, s(11.0), 600, false, DT_LEFT);
-    cv.seg_bar(bar_l, r1y, bar_r, r1y + s(12.0), 12, s(3.0), s(2.5), fuel_f, |_| fuel_col, 0x252a34);
-    cv.text(inp.fuel_pct_str(), bar_r + s(6.0), r1y - s(3.0), r - s(14.0), r1y + s(16.0), 0xf4f6f9, s(12.5), 600, false, DT_RIGHT);
+    cv.seg_bar(bar_l, r1y, bar_r, r1y + s(11.0), 12, s(3.0), s(2.5), fuel_f, |_| fuel_col, 0x252a34);
+    cv.text(inp.fuel_pct_str(), bar_r + s(6.0), r1y - s(3.0), r - s(14.0), r1y + s(16.0), 0xf4f6f9, s(12.0), 600, false, DT_RIGHT);
 
     draw_engine_icon(&mut cv, s(32.0), r2y + s(6.0), k * 0.95, eng_col);
     cv.text(if inp.pt { "MOTOR" } else { "ENG" }, s(46.0), r2y - s(3.0), s(102.0), r2y + s(16.0), 0xcad2dc, s(11.0), 600, false, DT_LEFT);
-    cv.seg_bar(bar_l, r2y, bar_r, r2y + s(12.0), 12, s(3.0), s(2.5), eng_f, |_| eng_col, 0x252a34);
-    cv.text(inp.eng_pct_str(), bar_r + s(6.0), r2y - s(3.0), r - s(14.0), r2y + s(16.0), 0xf4f6f9, s(12.5), 600, false, DT_RIGHT);
+    cv.seg_bar(bar_l, r2y, bar_r, r2y + s(11.0), 12, s(3.0), s(2.5), eng_f, |_| eng_col, 0x252a34);
+    cv.text(inp.eng_pct_str(), bar_r + s(6.0), r2y - s(3.0), r - s(14.0), r2y + s(16.0), 0xf4f6f9, s(12.0), 600, false, DT_RIGHT);
+
+    draw_nitro_icon(&mut cv, s(32.0), r3y + s(6.0), k * 0.95, nos_col);
+    cv.text("NITRO", s(46.0), r3y - s(3.0), s(102.0), r3y + s(16.0), if inp.has_nitro() { 0xbae6fd } else { 0x7c8696 }, s(11.0), 600, false, DT_LEFT);
+    cv.seg_bar(bar_l, r3y, bar_r, r3y + s(11.0), 12, s(3.0), s(2.5), nos_f, |f| lerp_col(0x38bdf8, 0x818cf8, f), 0x252a34);
+    cv.text(inp.nitro_pct_str(), bar_r + s(6.0), r3y - s(3.0), r - s(14.0), r3y + s(16.0), if inp.has_nitro() { 0x7dd3fc } else { 0x7c8696 }, s(12.0), 600, false, DT_RIGHT);
 
     // Bottom icon bar
-    let d3 = s(242.0);
+    let d3 = s(266.0);
     cv.line(s(20.0), d3, w as f32 - s(20.0), d3, s(0.9), 0x2f3540, 0.9);
-    let icy = s(266.0);
+    let icy = s(291.0);
     draw_car_side_silhouette(&mut cv, s(66.0), icy - s(2.0), k * 1.0, 0xd8dfe8);
     cv.line(s(122.0), d3 + s(8.0), s(122.0), b - s(8.0), s(0.8), 0x2f3540, 0.8);
     draw_headlight_icon(&mut cv, s(164.0), icy, k * 1.05, ltc, inp.cl.high_beam, inp.cl.lights_auto);
@@ -1667,7 +1739,7 @@ fn render_rally(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
     let w = s(376.0).round() as i32;
-    let h = s(304.0).round() as i32;
+    let h = s(330.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
     const R_CYAN: u32 = 0x00f0ff;
@@ -1748,25 +1820,33 @@ fn render_rally(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     cv.line(s(16.0), d2, r - s(16.0), d2, s(1.2), 0x1d3544, 0.9);
     let bar_l = s(108.0);
     let bar_r = w as f32 - s(66.0);
-    let r1y = d2 + s(14.0);
-    let r2y = d2 + s(40.0);
+    let r1y = d2 + s(12.0);
+    let r2y = d2 + s(37.0);
+    let r3y = d2 + s(62.0);
     let fuel_f = inp.fuel_shown.unwrap_or(0.0);
     let eng_f = inp.cl.engine_health.clamp(0.0, 1.0);
+    let nos_f = inp.nitro_frac();
     draw_fuel_icon(&mut cv, s(32.0), r1y + s(6.0), k * 1.0, R_CYAN);
     cv.text(if inp.pt { "COMB." } else { "FUEL" }, s(46.0), r1y - s(3.0), s(104.0), r1y + s(16.0), 0xd8eef8, s(11.0), 800, true, DT_LEFT);
     cv.seg_bar(bar_l, r1y, bar_r, r1y + s(11.0), 8, s(3.0), s(5.0), fuel_f, |_| R_CYAN, 0x1b2634);
-    cv.text(inp.fuel_pct_str(), bar_r + s(6.0), r1y - s(3.0), r - s(14.0), r1y + s(16.0), 0xffffff, s(12.5), 800, true, DT_RIGHT);
+    cv.text(inp.fuel_pct_str(), bar_r + s(6.0), r1y - s(3.0), r - s(14.0), r1y + s(16.0), 0xffffff, s(12.0), 800, true, DT_RIGHT);
 
     let e_col = if !inp.cl.engine_on || eng_f < 0.35 { 0xff2a48 } else if eng_f < 0.65 { 0xffb020 } else { R_LIME };
     draw_engine_icon(&mut cv, s(32.0), r2y + s(6.0), k * 0.95, e_col);
     cv.text(if inp.pt { "MOTOR" } else { "ENG" }, s(46.0), r2y - s(3.0), s(104.0), r2y + s(16.0), 0xd8eef8, s(11.0), 800, true, DT_LEFT);
     cv.seg_bar(bar_l, r2y, bar_r, r2y + s(11.0), 8, s(3.0), s(5.0), eng_f, |_| e_col, 0x1b2634);
-    cv.text(inp.eng_pct_str(), bar_r + s(6.0), r2y - s(3.0), r - s(14.0), r2y + s(16.0), 0xffffff, s(12.5), 800, true, DT_RIGHT);
+    cv.text(inp.eng_pct_str(), bar_r + s(6.0), r2y - s(3.0), r - s(14.0), r2y + s(16.0), 0xffffff, s(12.0), 800, true, DT_RIGHT);
+
+    let n_col = if inp.has_nitro() { 0x38bdf8 } else { 0x4b5f73 };
+    draw_nitro_icon(&mut cv, s(32.0), r3y + s(6.0), k * 0.95, n_col);
+    cv.text("NITRO", s(46.0), r3y - s(3.0), s(104.0), r3y + s(16.0), if inp.has_nitro() { 0xbce6ff } else { 0x6c8296 }, s(11.0), 800, true, DT_LEFT);
+    cv.seg_bar(bar_l, r3y, bar_r, r3y + s(11.0), 8, s(3.0), s(5.0), nos_f, |f| lerp_col(R_CYAN, 0x818cf8, f), 0x1b2634);
+    cv.text(inp.nitro_pct_str(), bar_r + s(6.0), r3y - s(3.0), r - s(14.0), r3y + s(16.0), if inp.has_nitro() { 0x7dd3fc } else { 0x6c8296 }, s(12.0), 800, true, DT_RIGHT);
 
     // Bottom icon bar
-    let d3 = s(248.0);
+    let d3 = s(272.0);
     cv.line(s(16.0), d3, r - s(16.0), d3, s(1.0), 0x1d3544, 0.9);
-    let icy = s(273.0);
+    let icy = s(298.0);
     let (lc, ll, rc, rl, ec, _el, hc, hl, dc, dl, ltc, ltl) = lamp_colors(inp, 0x2b3b4c);
     draw_car_side_silhouette(&mut cv, s(66.0), icy - s(2.0), k * 1.0, 0xd8ecf4);
     draw_turn_arrow(&mut cv, s(128.0), icy, k, true, lc, ll);
@@ -1788,7 +1868,7 @@ fn render_retro_80s(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
     let w = s(446.0).round() as i32;
-    let h = s(182.0).round() as i32;
+    let h = s(208.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
     const AMB: u32 = 0xffa629;
@@ -1864,37 +1944,44 @@ fn render_retro_80s(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let mid_y = s(98.0);
     cv.line(s(18.0), mid_y, r - s(18.0), mid_y, s(0.9), 0x4d3116, 0.9);
 
-    // Bottom-left: COMB. + MOTOR bars
+    // Bottom-left: COMB. + MOTOR + NITRO bars
     let fuel_f = inp.fuel_shown.unwrap_or(0.0);
     let eng_f = inp.cl.engine_health.clamp(0.0, 1.0);
-    draw_fuel_icon(&mut cv, s(28.0), mid_y + s(20.0), k * 0.95, AMB);
-    cv.text(if inp.pt { "COMB." } else { "FUEL" }, s(42.0), mid_y + s(6.0), s(96.0), mid_y + s(24.0), 0xdcb480, s(10.0), 700, false, DT_LEFT);
-    cv.text(inp.fuel_pct_str(), s(92.0), mid_y + s(6.0), s(148.0), mid_y + s(24.0), AMB, s(12.5), 800, true, DT_RIGHT);
-    cv.seg_bar(s(42.0), mid_y + s(24.0), s(148.0), mid_y + s(32.0), 10, s(2.0), 0.0, fuel_f, |_| AMB, 0x2d1c0d);
+    let nos_f = inp.nitro_frac();
+    draw_fuel_icon(&mut cv, s(28.0), mid_y + s(19.0), k * 0.90, AMB);
+    cv.text(if inp.pt { "COMB." } else { "FUEL" }, s(42.0), mid_y + s(6.0), s(96.0), mid_y + s(22.0), 0xdcb480, s(9.5), 700, false, DT_LEFT);
+    cv.text(inp.fuel_pct_str(), s(92.0), mid_y + s(6.0), s(148.0), mid_y + s(22.0), AMB, s(11.5), 800, true, DT_RIGHT);
+    cv.seg_bar(s(42.0), mid_y + s(23.0), s(148.0), mid_y + s(30.0), 10, s(2.0), 0.0, fuel_f, |_| AMB, 0x2d1c0d);
 
     let ec_bar = if !inp.cl.engine_on || eng_f < 0.35 { AMB_RED } else { AMB };
-    draw_engine_icon(&mut cv, s(28.0), mid_y + s(54.0), k * 0.9, ec_bar);
-    cv.text(if inp.pt { "MOTOR" } else { "ENG" }, s(42.0), mid_y + s(40.0), s(96.0), mid_y + s(58.0), 0xdcb480, s(10.0), 700, false, DT_LEFT);
-    cv.text(inp.eng_pct_str(), s(92.0), mid_y + s(40.0), s(148.0), mid_y + s(58.0), ec_bar, s(12.5), 800, true, DT_RIGHT);
-    cv.seg_bar(s(42.0), mid_y + s(58.0), s(148.0), mid_y + s(66.0), 10, s(2.0), 0.0, eng_f, |_| ec_bar, 0x2d1c0d);
+    draw_engine_icon(&mut cv, s(28.0), mid_y + s(49.0), k * 0.88, ec_bar);
+    cv.text(if inp.pt { "MOTOR" } else { "ENG" }, s(42.0), mid_y + s(36.0), s(96.0), mid_y + s(52.0), 0xdcb480, s(9.5), 700, false, DT_LEFT);
+    cv.text(inp.eng_pct_str(), s(92.0), mid_y + s(36.0), s(148.0), mid_y + s(52.0), ec_bar, s(11.5), 800, true, DT_RIGHT);
+    cv.seg_bar(s(42.0), mid_y + s(53.0), s(148.0), mid_y + s(60.0), 10, s(2.0), 0.0, eng_f, |_| ec_bar, 0x2d1c0d);
+
+    let nos_c = if inp.has_nitro() { 0x38bdf8 } else { 0x7c5c36 };
+    draw_nitro_icon(&mut cv, s(28.0), mid_y + s(79.0), k * 0.88, nos_c);
+    cv.text("NITRO", s(42.0), mid_y + s(66.0), s(96.0), mid_y + s(82.0), if inp.has_nitro() { 0xbae6fd } else { 0x8a6c44 }, s(9.5), 700, false, DT_LEFT);
+    cv.text(inp.nitro_pct_str(), s(92.0), mid_y + s(66.0), s(148.0), mid_y + s(82.0), nos_c, s(11.5), 800, true, DT_RIGHT);
+    cv.seg_bar(s(42.0), mid_y + s(83.0), s(148.0), mid_y + s(90.0), 10, s(2.0), 0.0, nos_f, |_| 0x38bdf8, 0x2d1c0d);
 
     // Bottom-center: 1980s glowing amber car outline + turn arrows
     let (lc, ll, rc, rl, ec, _el, hc, hl, dc, dl, ltc, _ltl) = lamp_colors(inp, 0x4a321a);
-    draw_turn_arrow(&mut cv, s(184.0), mid_y + s(16.0), k * 0.9, true, lc, ll);
-    draw_turn_arrow(&mut cv, s(296.0), mid_y + s(16.0), k * 0.9, false, rc, rl);
-    draw_car_side_silhouette(&mut cv, s(240.0), mid_y + s(44.0), k * 1.45, AMB);
+    draw_turn_arrow(&mut cv, s(184.0), mid_y + s(24.0), k * 0.9, true, lc, ll);
+    draw_turn_arrow(&mut cv, s(296.0), mid_y + s(24.0), k * 0.9, false, rc, rl);
+    draw_car_side_silhouette(&mut cv, s(240.0), mid_y + s(56.0), k * 1.45, AMB);
 
     // Bottom-right: 3-row retro status stack
     let rx0 = s(336.0);
     cv.line(rx0 - s(10.0), mid_y + s(8.0), rx0 - s(10.0), b - s(10.0), s(0.9), 0x4d3116, 0.85);
-    draw_headlight_icon(&mut cv, rx0 + s(10.0), mid_y + s(18.0), k * 0.88, ltc, inp.cl.high_beam, inp.cl.lights_auto);
-    cv.text(if inp.pt { "FARÓIS" } else { "LIGHTS" }, rx0 + s(28.0), mid_y + s(10.0), r - s(10.0), mid_y + s(26.0), 0xdcb480, s(9.5), 700, false, DT_LEFT);
+    draw_headlight_icon(&mut cv, rx0 + s(10.0), mid_y + s(24.0), k * 0.88, ltc, inp.cl.high_beam, inp.cl.lights_auto);
+    cv.text(if inp.pt { "FARÓIS" } else { "LIGHTS" }, rx0 + s(28.0), mid_y + s(16.0), r - s(10.0), mid_y + s(32.0), 0xdcb480, s(9.5), 700, false, DT_LEFT);
 
-    draw_hazard_icon(&mut cv, rx0 + s(10.0), mid_y + s(40.0), k * 0.85, hc, hl);
-    cv.text(if inp.pt { "ALERTA" } else { "HAZARD" }, rx0 + s(28.0), mid_y + s(32.0), r - s(10.0), mid_y + s(48.0), 0xdcb480, s(9.5), 700, false, DT_LEFT);
+    draw_hazard_icon(&mut cv, rx0 + s(10.0), mid_y + s(50.0), k * 0.85, hc, hl);
+    cv.text(if inp.pt { "ALERTA" } else { "HAZARD" }, rx0 + s(28.0), mid_y + s(42.0), r - s(10.0), mid_y + s(58.0), 0xdcb480, s(9.5), 700, false, DT_LEFT);
 
-    draw_door_icon(&mut cv, rx0 + s(10.0), mid_y + s(62.0), k * 0.85, if dl { dc } else { ec }, dl);
-    cv.text(if inp.pt { "PORTAS" } else { "DOORS" }, rx0 + s(28.0), mid_y + s(54.0), r - s(10.0), mid_y + s(70.0), 0xdcb480, s(9.5), 700, false, DT_LEFT);
+    draw_door_icon(&mut cv, rx0 + s(10.0), mid_y + s(76.0), k * 0.85, if dl { dc } else { ec }, dl);
+    cv.text(if inp.pt { "PORTAS" } else { "DOORS" }, rx0 + s(28.0), mid_y + s(68.0), r - s(10.0), mid_y + s(84.0), 0xdcb480, s(9.5), 700, false, DT_LEFT);
 
     cv.finish()
 }
@@ -1907,7 +1994,7 @@ fn render_grand_touring(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
     let w = s(446.0).round() as i32;
-    let h = s(182.0).round() as i32;
+    let h = s(208.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
     const GOLD: u32 = 0xe8ca86;
@@ -1957,43 +2044,54 @@ fn render_grand_touring(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let mid_y = s(102.0);
     cv.line(s(22.0), mid_y, r - s(22.0), mid_y, s(0.8), GOLD_DIM, 0.75);
 
-    // Bottom-left: Smooth gold-gradient Fuel & Engine bars
+    // Bottom-left: Smooth gold-gradient Fuel, Engine & Nitro bars
     let fuel_f = inp.fuel_shown.unwrap_or(0.0);
     let eng_f = inp.cl.engine_health.clamp(0.0, 1.0);
-    draw_fuel_icon(&mut cv, s(28.0), mid_y + s(20.0), k * 0.92, GOLD);
-    cv.text(if inp.pt { "COMB." } else { "FUEL" }, s(42.0), mid_y + s(6.0), s(96.0), mid_y + s(24.0), 0xc9b484, s(10.0), 600, false, DT_LEFT);
-    cv.text(inp.fuel_pct_str(), s(92.0), mid_y + s(6.0), s(154.0), mid_y + s(24.0), GOLD_HI, s(12.5), 700, false, DT_RIGHT);
-    cv.fill_rrect(s(42.0), mid_y + s(25.0), s(154.0), mid_y + s(31.0), s(3.0), 0x262015, 0.95);
+    let nos_f = inp.nitro_frac();
+    draw_fuel_icon(&mut cv, s(28.0), mid_y + s(18.0), k * 0.88, GOLD);
+    cv.text(if inp.pt { "COMB." } else { "FUEL" }, s(42.0), mid_y + s(5.0), s(96.0), mid_y + s(21.0), 0xc9b484, s(9.5), 600, false, DT_LEFT);
+    cv.text(inp.fuel_pct_str(), s(92.0), mid_y + s(5.0), s(154.0), mid_y + s(21.0), GOLD_HI, s(11.5), 700, false, DT_RIGHT);
+    cv.fill_rrect(s(42.0), mid_y + s(22.0), s(154.0), mid_y + s(28.0), s(3.0), 0x262015, 0.95);
     if fuel_f > 0.005 {
         let fx = s(42.0) + (s(154.0) - s(42.0)) * fuel_f;
-        cv.fill_rrect(s(42.0), mid_y + s(25.0), fx, mid_y + s(31.0), s(3.0), if fuel_f <= 0.20 { 0xff4d4d } else { GOLD }, 0.95);
+        cv.fill_rrect(s(42.0), mid_y + s(22.0), fx, mid_y + s(28.0), s(3.0), if fuel_f <= 0.20 { 0xff4d4d } else { GOLD }, 0.95);
     }
 
     let ec_bar = if !inp.cl.engine_on || eng_f < 0.35 { 0xff4d4d } else if eng_f < 0.65 { 0xffb020 } else { GOLD };
-    draw_engine_icon(&mut cv, s(28.0), mid_y + s(52.0), k * 0.88, ec_bar);
-    cv.text(if inp.pt { "MOTOR" } else { "ENG" }, s(42.0), mid_y + s(38.0), s(96.0), mid_y + s(56.0), 0xc9b484, s(10.0), 600, false, DT_LEFT);
-    cv.text(inp.eng_pct_str(), s(92.0), mid_y + s(38.0), s(154.0), mid_y + s(56.0), GOLD_HI, s(12.5), 700, false, DT_RIGHT);
-    cv.fill_rrect(s(42.0), mid_y + s(57.0), s(154.0), mid_y + s(63.0), s(3.0), 0x262015, 0.95);
+    draw_engine_icon(&mut cv, s(28.0), mid_y + s(48.0), k * 0.85, ec_bar);
+    cv.text(if inp.pt { "MOTOR" } else { "ENG" }, s(42.0), mid_y + s(35.0), s(96.0), mid_y + s(51.0), 0xc9b484, s(9.5), 600, false, DT_LEFT);
+    cv.text(inp.eng_pct_str(), s(92.0), mid_y + s(35.0), s(154.0), mid_y + s(51.0), GOLD_HI, s(11.5), 700, false, DT_RIGHT);
+    cv.fill_rrect(s(42.0), mid_y + s(52.0), s(154.0), mid_y + s(58.0), s(3.0), 0x262015, 0.95);
     if eng_f > 0.005 {
         let ex = s(42.0) + (s(154.0) - s(42.0)) * eng_f;
-        cv.fill_rrect(s(42.0), mid_y + s(57.0), ex, mid_y + s(63.0), s(3.0), ec_bar, 0.95);
+        cv.fill_rrect(s(42.0), mid_y + s(52.0), ex, mid_y + s(58.0), s(3.0), ec_bar, 0.95);
+    }
+
+    let nos_c = if inp.has_nitro() { 0x60a5fa } else { 0x6e6042 };
+    draw_nitro_icon(&mut cv, s(28.0), mid_y + s(78.0), k * 0.85, nos_c);
+    cv.text("NITRO", s(42.0), mid_y + s(65.0), s(96.0), mid_y + s(81.0), if inp.has_nitro() { 0xbfdbfe } else { 0x877758 }, s(9.5), 600, false, DT_LEFT);
+    cv.text(inp.nitro_pct_str(), s(92.0), mid_y + s(65.0), s(154.0), mid_y + s(81.0), if inp.has_nitro() { 0x93c5fd } else { 0x877758 }, s(11.5), 700, false, DT_RIGHT);
+    cv.fill_rrect(s(42.0), mid_y + s(82.0), s(154.0), mid_y + s(88.0), s(3.0), 0x262015, 0.95);
+    if nos_f > 0.005 {
+        let nx = s(42.0) + (s(154.0) - s(42.0)) * nos_f;
+        cv.fill_rrect(s(42.0), mid_y + s(82.0), nx, mid_y + s(88.0), s(3.0), 0x60a5fa, 0.95);
     }
 
     // Bottom-center: GT coupe silhouette + turn arrows
     let (lc, ll, rc, rl, ec, _el, hc, hl, dc, dl, ltc, _ltl) = lamp_colors(inp, 0x4a3e28);
-    draw_turn_arrow(&mut cv, s(188.0), mid_y + s(16.0), k * 0.88, true, lc, ll);
-    draw_turn_arrow(&mut cv, s(300.0), mid_y + s(16.0), k * 0.88, false, rc, rl);
-    draw_car_side_silhouette(&mut cv, s(244.0), mid_y + s(44.0), k * 1.45, GOLD);
+    draw_turn_arrow(&mut cv, s(188.0), mid_y + s(24.0), k * 0.88, true, lc, ll);
+    draw_turn_arrow(&mut cv, s(300.0), mid_y + s(24.0), k * 0.88, false, rc, rl);
+    draw_car_side_silhouette(&mut cv, s(244.0), mid_y + s(56.0), k * 1.45, GOLD);
 
     // Bottom-right: Luxury 3-row status stack
     let rx0 = s(338.0);
     cv.line(rx0 - s(10.0), mid_y + s(8.0), rx0 - s(10.0), b - s(10.0), s(0.8), GOLD_DIM, 0.8);
-    draw_headlight_icon(&mut cv, rx0 + s(10.0), mid_y + s(18.0), k * 0.86, ltc, inp.cl.high_beam, inp.cl.lights_auto);
-    cv.text(if inp.pt { "FARÓIS" } else { "LIGHTS" }, rx0 + s(28.0), mid_y + s(10.0), r - s(10.0), mid_y + s(26.0), 0xd8c69e, s(9.5), 600, false, DT_LEFT);
-    draw_hazard_icon(&mut cv, rx0 + s(10.0), mid_y + s(40.0), k * 0.84, hc, hl);
-    cv.text(if inp.pt { "ALERTA" } else { "HAZARD" }, rx0 + s(28.0), mid_y + s(32.0), r - s(10.0), mid_y + s(48.0), 0xd8c69e, s(9.5), 600, false, DT_LEFT);
-    draw_door_icon(&mut cv, rx0 + s(10.0), mid_y + s(60.0), k * 0.84, if dl { dc } else { ec }, dl);
-    cv.text(if inp.pt { "PORTAS" } else { "DOORS" }, rx0 + s(28.0), mid_y + s(52.0), r - s(10.0), mid_y + s(68.0), 0xd8c69e, s(9.5), 600, false, DT_LEFT);
+    draw_headlight_icon(&mut cv, rx0 + s(10.0), mid_y + s(24.0), k * 0.86, ltc, inp.cl.high_beam, inp.cl.lights_auto);
+    cv.text(if inp.pt { "FARÓIS" } else { "LIGHTS" }, rx0 + s(28.0), mid_y + s(16.0), r - s(10.0), mid_y + s(32.0), 0xd8c69e, s(9.5), 600, false, DT_LEFT);
+    draw_hazard_icon(&mut cv, rx0 + s(10.0), mid_y + s(50.0), k * 0.84, hc, hl);
+    cv.text(if inp.pt { "ALERTA" } else { "HAZARD" }, rx0 + s(28.0), mid_y + s(42.0), r - s(10.0), mid_y + s(58.0), 0xd8c69e, s(9.5), 600, false, DT_LEFT);
+    draw_door_icon(&mut cv, rx0 + s(10.0), mid_y + s(76.0), k * 0.84, if dl { dc } else { ec }, dl);
+    cv.text(if inp.pt { "PORTAS" } else { "DOORS" }, rx0 + s(28.0), mid_y + s(68.0), r - s(10.0), mid_y + s(84.0), 0xd8c69e, s(9.5), 600, false, DT_LEFT);
 
     cv.finish()
 }
@@ -2006,7 +2104,7 @@ fn render_tactical(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
     let w = s(446.0).round() as i32;
-    let h = s(182.0).round() as i32;
+    let h = s(208.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
     const TAC_PHOS: u32 = 0xc5e4c3;
@@ -2077,42 +2175,53 @@ fn render_tactical(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let mid_y = s(98.0);
     cv.line(s(18.0), mid_y, r - s(18.0), mid_y, s(0.9), TAC_LINE, 0.9);
 
-    // Bottom-left: Thin low-glare phosphor Fuel & Engine bars
+    // Bottom-left: Thin low-glare phosphor Fuel, Engine & Nitro bars
     let fuel_f = inp.fuel_shown.unwrap_or(0.0);
     let eng_f = inp.cl.engine_health.clamp(0.0, 1.0);
+    let nos_f = inp.nitro_frac();
     let fuel_c = if fuel_f <= 0.20 && inp.fuel_shown.is_some() && !inp.cl.infinite_fuel { TAC_RED } else { TAC_GREEN };
-    draw_fuel_icon(&mut cv, s(28.0), mid_y + s(20.0), k * 0.92, fuel_c);
-    cv.text(if inp.pt { "COMB." } else { "FUEL" }, s(42.0), mid_y + s(6.0), s(96.0), mid_y + s(24.0), 0x8ea092, s(10.0), 700, false, DT_LEFT);
-    cv.text(inp.fuel_pct_str(), s(92.0), mid_y + s(6.0), s(154.0), mid_y + s(24.0), TAC_PHOS, s(12.5), 700, false, DT_RIGHT);
-    cv.fill_rrect(s(42.0), mid_y + s(25.0), s(154.0), mid_y + s(31.0), s(2.5), 0x1a201c, 0.95);
+    draw_fuel_icon(&mut cv, s(28.0), mid_y + s(18.0), k * 0.88, fuel_c);
+    cv.text(if inp.pt { "COMB." } else { "FUEL" }, s(42.0), mid_y + s(5.0), s(96.0), mid_y + s(21.0), 0x8ea092, s(9.5), 700, false, DT_LEFT);
+    cv.text(inp.fuel_pct_str(), s(92.0), mid_y + s(5.0), s(154.0), mid_y + s(21.0), TAC_PHOS, s(11.5), 700, false, DT_RIGHT);
+    cv.fill_rrect(s(42.0), mid_y + s(22.0), s(154.0), mid_y + s(28.0), s(2.5), 0x1a201c, 0.95);
     if fuel_f > 0.005 {
         let fx = s(42.0) + (s(154.0) - s(42.0)) * fuel_f;
-        cv.fill_rrect(s(42.0), mid_y + s(25.0), fx, mid_y + s(31.0), s(2.5), fuel_c, 0.95);
+        cv.fill_rrect(s(42.0), mid_y + s(22.0), fx, mid_y + s(28.0), s(2.5), fuel_c, 0.95);
     }
 
     let ec_bar = if !inp.cl.engine_on || eng_f < 0.35 { TAC_RED } else if eng_f < 0.65 { 0xd49a38 } else { TAC_GREEN };
-    draw_engine_icon(&mut cv, s(28.0), mid_y + s(52.0), k * 0.88, ec_bar);
-    cv.text(if inp.pt { "MOTOR" } else { "ENG" }, s(42.0), mid_y + s(38.0), s(96.0), mid_y + s(56.0), 0x8ea092, s(10.0), 700, false, DT_LEFT);
-    cv.text(inp.eng_pct_str(), s(92.0), mid_y + s(38.0), s(154.0), mid_y + s(56.0), TAC_PHOS, s(12.5), 700, false, DT_RIGHT);
-    cv.fill_rrect(s(42.0), mid_y + s(57.0), s(154.0), mid_y + s(63.0), s(2.5), 0x1a201c, 0.95);
+    draw_engine_icon(&mut cv, s(28.0), mid_y + s(48.0), k * 0.85, ec_bar);
+    cv.text(if inp.pt { "MOTOR" } else { "ENG" }, s(42.0), mid_y + s(35.0), s(96.0), mid_y + s(51.0), 0x8ea092, s(9.5), 700, false, DT_LEFT);
+    cv.text(inp.eng_pct_str(), s(92.0), mid_y + s(35.0), s(154.0), mid_y + s(51.0), TAC_PHOS, s(11.5), 700, false, DT_RIGHT);
+    cv.fill_rrect(s(42.0), mid_y + s(52.0), s(154.0), mid_y + s(58.0), s(2.5), 0x1a201c, 0.95);
     if eng_f > 0.005 {
         let ex = s(42.0) + (s(154.0) - s(42.0)) * eng_f;
-        cv.fill_rrect(s(42.0), mid_y + s(57.0), ex, mid_y + s(63.0), s(2.5), ec_bar, 0.95);
+        cv.fill_rrect(s(42.0), mid_y + s(52.0), ex, mid_y + s(58.0), s(2.5), ec_bar, 0.95);
+    }
+
+    let nos_c = if inp.has_nitro() { 0x38bdf8 } else { 0x4b5950 };
+    draw_nitro_icon(&mut cv, s(28.0), mid_y + s(78.0), k * 0.85, nos_c);
+    cv.text("NITRO", s(42.0), mid_y + s(65.0), s(96.0), mid_y + s(81.0), if inp.has_nitro() { 0xbae6fd } else { 0x627268 }, s(9.5), 700, false, DT_LEFT);
+    cv.text(inp.nitro_pct_str(), s(92.0), mid_y + s(65.0), s(154.0), mid_y + s(81.0), if inp.has_nitro() { 0x7dd3fc } else { 0x627268 }, s(11.5), 700, false, DT_RIGHT);
+    cv.fill_rrect(s(42.0), mid_y + s(82.0), s(154.0), mid_y + s(88.0), s(2.5), 0x1a201c, 0.95);
+    if nos_f > 0.005 {
+        let nx = s(42.0) + (s(154.0) - s(42.0)) * nos_f;
+        cv.fill_rrect(s(42.0), mid_y + s(82.0), nx, mid_y + s(88.0), s(2.5), 0x38bdf8, 0.95);
     }
 
     // Bottom-center: Top-down tactical car schematic with live headlights, brake/reverse & turn blinkers!
-    draw_car_topdown_tactical(&mut cv, s(244.0), mid_y + s(38.0), k * 1.15, 0x8ea092, &inp.cl, inp.blink);
+    draw_car_topdown_tactical(&mut cv, s(244.0), mid_y + s(50.0), k * 1.15, 0x8ea092, &inp.cl, inp.blink);
 
     // Bottom-right: Tactical 3-row status stack
     let (_lc, _ll, _rc, _rl, ec, _el, hc, hl, dc, dl, ltc, _ltl) = lamp_colors(inp, 0x3b443e);
     let rx0 = s(338.0);
     cv.line(rx0 - s(10.0), mid_y + s(8.0), rx0 - s(10.0), b - s(10.0), s(0.9), TAC_LINE, 0.9);
-    draw_headlight_icon(&mut cv, rx0 + s(10.0), mid_y + s(18.0), k * 0.86, ltc, inp.cl.high_beam, inp.cl.lights_auto);
-    cv.text(if inp.pt { "FARÓIS" } else { "LIGHTS" }, rx0 + s(28.0), mid_y + s(10.0), r - s(10.0), mid_y + s(26.0), 0x8ea092, s(9.5), 700, false, DT_LEFT);
-    draw_hazard_icon(&mut cv, rx0 + s(10.0), mid_y + s(40.0), k * 0.84, hc, hl);
-    cv.text(if inp.pt { "ALERTA" } else { "HAZARD" }, rx0 + s(28.0), mid_y + s(32.0), r - s(10.0), mid_y + s(48.0), 0x8ea092, s(9.5), 700, false, DT_LEFT);
-    draw_door_icon(&mut cv, rx0 + s(10.0), mid_y + s(60.0), k * 0.84, if dl { dc } else { ec }, dl);
-    cv.text(if inp.pt { "PORTAS" } else { "DOORS" }, rx0 + s(28.0), mid_y + s(52.0), r - s(10.0), mid_y + s(68.0), 0x8ea092, s(9.5), 700, false, DT_LEFT);
+    draw_headlight_icon(&mut cv, rx0 + s(10.0), mid_y + s(24.0), k * 0.86, ltc, inp.cl.high_beam, inp.cl.lights_auto);
+    cv.text(if inp.pt { "FARÓIS" } else { "LIGHTS" }, rx0 + s(28.0), mid_y + s(16.0), r - s(10.0), mid_y + s(32.0), 0x8ea092, s(9.5), 700, false, DT_LEFT);
+    draw_hazard_icon(&mut cv, rx0 + s(10.0), mid_y + s(50.0), k * 0.84, hc, hl);
+    cv.text(if inp.pt { "ALERTA" } else { "HAZARD" }, rx0 + s(28.0), mid_y + s(42.0), r - s(10.0), mid_y + s(58.0), 0x8ea092, s(9.5), 700, false, DT_LEFT);
+    draw_door_icon(&mut cv, rx0 + s(10.0), mid_y + s(76.0), k * 0.84, if dl { dc } else { ec }, dl);
+    cv.text(if inp.pt { "PORTAS" } else { "DOORS" }, rx0 + s(28.0), mid_y + s(68.0), r - s(10.0), mid_y + s(84.0), 0x8ea092, s(9.5), 700, false, DT_LEFT);
 
     let _ = unsafe { GetTickCount64() };
     cv.finish()
@@ -2538,12 +2647,12 @@ fn draw_smooth_bar(
     }
 }
 
-// STYLE 15: VICE NEON ARCO (Frosted neon card + 180° RPM arc + centered speed/gear + icons + fuel)
+// STYLE 15: VICE NEON ARCO (Frosted neon card + 180° RPM arc + centered speed/gear + icons + fuel & nitro)
 fn render_vice_neon_arc(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
     let w = s(344.0).round() as i32;
-    let h = s(222.0).round() as i32;
+    let h = s(244.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
     let (l, t, r, b) = (s(6.0), s(6.0), w as f32 - s(6.0), h as f32 - s(6.0));
@@ -2598,14 +2707,20 @@ fn render_vice_neon_arc(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     draw_door_icon(&mut cv, s(252.0), s(162.0), k * 0.78, door_col, dl);
     cv.text(door_txt, s(266.0), s(153.0), w as f32 - s(20.0), s(171.0), door_col, s(10.0), 700, false, DT_LEFT);
 
-    // Bottom Fuel bar
+    // Bottom Fuel + Nitro bars
     let fuel_f = inp.fuel_shown.unwrap_or(0.0);
     let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
     let f_c0 = if low_fuel { 0xff3b30 } else { 0x00f0ff };
     let f_c1 = if low_fuel { 0xff7e5f } else { 0x00e676 };
-    draw_fuel_icon(&mut cv, s(30.0), s(194.0), k * 0.82, f_c0);
-    draw_smooth_bar(&mut cv, s(46.0), s(190.0), w as f32 - s(60.0), s(197.0), fuel_f, f_c0, f_c1, 0x222536, 0.95);
-    cv.text(inp.fuel_pct_str(), w as f32 - s(56.0), s(184.0), w as f32 - s(20.0), s(203.0), if low_fuel { 0xff3b30 } else { 0xf4f7ff }, s(11.0), 700, false, DT_RIGHT);
+    draw_fuel_icon(&mut cv, s(30.0), s(192.0), k * 0.80, f_c0);
+    draw_smooth_bar(&mut cv, s(46.0), s(189.0), w as f32 - s(60.0), s(195.5), fuel_f, f_c0, f_c1, 0x222536, 0.95);
+    cv.text(inp.fuel_pct_str(), w as f32 - s(56.0), s(182.0), w as f32 - s(20.0), s(201.0), if low_fuel { 0xff3b30 } else { 0xf4f7ff }, s(10.5), 700, false, DT_RIGHT);
+
+    let nos_f = inp.nitro_frac();
+    let nos_ic = if inp.has_nitro() { 0x38bdf8 } else { 0x4b5368 };
+    draw_nitro_icon(&mut cv, s(30.0), s(216.0), k * 0.80, nos_ic);
+    draw_smooth_bar(&mut cv, s(46.0), s(213.0), w as f32 - s(60.0), s(219.5), nos_f, 0x00f0ff, 0xa855f7, 0x222536, 0.95);
+    cv.text(inp.nitro_pct_str(), w as f32 - s(56.0), s(206.0), w as f32 - s(20.0), s(225.0), if inp.has_nitro() { 0x7dd3fc } else { 0x5c6478 }, s(10.5), 700, false, DT_RIGHT);
 
     cv.finish()
 }
@@ -2615,7 +2730,7 @@ fn render_leonida_sport_tft(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
     let w = s(476.0).round() as i32;
-    let h = s(134.0).round() as i32;
+    let h = s(146.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
     let (l, t, r, b) = (s(6.0), s(6.0), w as f32 - s(6.0), h as f32 - s(6.0));
@@ -2666,28 +2781,34 @@ fn render_leonida_sport_tft(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>
     cv.stroke_rrect(gl, gt, gr, gb, s(10.0), s(1.8), |_, _| g_col, 0.92);
     cv.text(inp.gear_str(), gl, gt, gr, gb, g_col, s(28.0), 900, false, DT_CENTER);
 
-    // Right column: Engine status + Fuel bar
+    // Right column: Engine status + Fuel bar + Nitro bar
     let (eng_txt, eng_col) = engine_tag(inp, false);
-    draw_engine_icon(&mut cv, s(350.0), s(60.0), k * 0.80, eng_col);
-    cv.text(eng_txt, s(366.0), s(50.0), w as f32 - s(18.0), s(70.0), eng_col, s(11.0), 700, false, DT_LEFT);
+    draw_engine_icon(&mut cv, s(348.0), s(56.0), k * 0.78, eng_col);
+    cv.text(eng_txt, s(364.0), s(47.0), w as f32 - s(16.0), s(65.0), eng_col, s(10.5), 700, false, DT_LEFT);
 
     let fuel_f = inp.fuel_shown.unwrap_or(0.0);
     let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
     let f_c0 = if low_fuel { 0xff3b30 } else { 0x00f0ff };
     let f_c1 = if low_fuel { 0xff7e5f } else { 0x00e676 };
-    draw_fuel_icon(&mut cv, s(348.0), s(96.0), k * 0.78, f_c0);
-    draw_smooth_bar(&mut cv, s(362.0), s(93.0), w as f32 - s(52.0), s(99.0), fuel_f, f_c0, f_c1, 0x20263a, 0.95);
-    cv.text(inp.fuel_pct_str(), w as f32 - s(50.0), s(87.0), w as f32 - s(16.0), s(105.0), if low_fuel { 0xff3b30 } else { 0xf4f7ff }, s(10.5), 700, false, DT_RIGHT);
+    draw_fuel_icon(&mut cv, s(348.0), s(84.0), k * 0.75, f_c0);
+    draw_smooth_bar(&mut cv, s(362.0), s(81.0), w as f32 - s(52.0), s(87.0), fuel_f, f_c0, f_c1, 0x20263a, 0.95);
+    cv.text(inp.fuel_pct_str(), w as f32 - s(50.0), s(75.0), w as f32 - s(16.0), s(93.0), if low_fuel { 0xff3b30 } else { 0xf4f7ff }, s(10.0), 700, false, DT_RIGHT);
+
+    let nos_f = inp.nitro_frac();
+    let nos_ic = if inp.has_nitro() { 0x38bdf8 } else { 0x4b5368 };
+    draw_nitro_icon(&mut cv, s(348.0), s(112.0), k * 0.75, nos_ic);
+    draw_smooth_bar(&mut cv, s(362.0), s(109.0), w as f32 - s(52.0), s(115.0), nos_f, 0x00f0ff, 0xa855f7, 0x20263a, 0.95);
+    cv.text(inp.nitro_short_str(), w as f32 - s(50.0), s(103.0), w as f32 - s(16.0), s(121.0), if inp.has_nitro() { 0x7dd3fc } else { 0x5c6478 }, s(10.0), 700, false, DT_RIGHT);
 
     cv.finish()
 }
 
-// STYLE 17: RP COMPACT (Compact block + pink M:gear badge + RPM bar + 3-cell status grid + fuel)
+// STYLE 17: RP COMPACT (Compact block + pink M:gear badge + RPM bar + 3-cell status grid + fuel & nitro)
 fn render_rp_compact(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
     let w = s(340.0).round() as i32;
-    let h = s(194.0).round() as i32;
+    let h = s(216.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
     let (l, t, r, b) = (s(6.0), s(6.0), w as f32 - s(6.0), h as f32 - s(6.0));
@@ -2746,24 +2867,30 @@ fn render_rp_compact(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
         }
     }
 
-    // Bottom Fuel bar
+    // Bottom Fuel + Nitro bars
     let fuel_f = inp.fuel_shown.unwrap_or(0.0);
     let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
     let f_c0 = if low_fuel { 0xff3b30 } else { 0x00f0ff };
     let f_c1 = if low_fuel { 0xff7e5f } else { 0x00e676 };
-    draw_fuel_icon(&mut cv, s(28.0), s(168.0), k * 0.80, f_c0);
-    draw_smooth_bar(&mut cv, s(44.0), s(165.0), w as f32 - s(60.0), s(171.0), fuel_f, f_c0, f_c1, 0x1e2232, 0.95);
-    cv.text(inp.fuel_pct_str(), w as f32 - s(56.0), s(159.0), w as f32 - s(20.0), s(177.0), if low_fuel { 0xff3b30 } else { 0xf4f7ff }, s(10.5), 700, false, DT_RIGHT);
+    draw_fuel_icon(&mut cv, s(28.0), s(166.0), k * 0.78, f_c0);
+    draw_smooth_bar(&mut cv, s(44.0), s(163.0), w as f32 - s(60.0), s(169.0), fuel_f, f_c0, f_c1, 0x1e2232, 0.95);
+    cv.text(inp.fuel_pct_str(), w as f32 - s(56.0), s(157.0), w as f32 - s(20.0), s(175.0), if low_fuel { 0xff3b30 } else { 0xf4f7ff }, s(10.5), 700, false, DT_RIGHT);
+
+    let nos_f = inp.nitro_frac();
+    let nos_ic = if inp.has_nitro() { 0x38bdf8 } else { 0x4b5368 };
+    draw_nitro_icon(&mut cv, s(28.0), s(190.0), k * 0.78, nos_ic);
+    draw_smooth_bar(&mut cv, s(44.0), s(187.0), w as f32 - s(60.0), s(193.0), nos_f, 0x00f0ff, 0xa855f7, 0x1e2232, 0.95);
+    cv.text(inp.nitro_pct_str(), w as f32 - s(56.0), s(181.0), w as f32 - s(20.0), s(199.0), if inp.has_nitro() { 0x7dd3fc } else { 0x5c6478 }, s(10.5), 700, false, DT_RIGHT);
 
     cv.finish()
 }
 
-// STYLE 18: ROCKSTAR VANILLA+ (Ultra-clean frameless dark-tint HUD + hairline RPM + compact status row)
+// STYLE 18: ROCKSTAR VANILLA+ (Ultra-clean frameless dark-tint HUD + hairline RPM/NOS + compact status row)
 fn render_rockstar_vanilla(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
-    let w = s(324.0).round() as i32;
-    let h = s(114.0).round() as i32;
+    let w = s(370.0).round() as i32;
+    let h = s(122.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
     // Subtle soft dark backdrop for readability over bright daylight sky (no harsh frame border)
@@ -2778,42 +2905,48 @@ fn render_rockstar_vanilla(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)
     cv.fill_rrect(gl, gt, gr, gb, s(14.0), 0xffffff, 0.18);
     cv.text(inp.gear_str(), gl, gt, gr, gb, g_col, s(15.0), 800, false, DT_CENTER);
 
-    // 2.5px Hairline RPM bar (white -> coral -> red)
+    // 2.5px Hairline RPM bar + slim 2px Nitro hairline underneath
     let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
     let rpm_col = if rpm_f > 0.82 { 0xf87171 } else if rpm_f > 0.65 { 0xff7e5f } else { 0xf8fafc };
     draw_smooth_bar(&mut cv, s(18.0), s(68.0), w as f32 - s(18.0), s(71.0), rpm_f, rpm_col, rpm_col, 0xffffff, 0.20);
+    let nos_f = inp.nitro_frac();
+    draw_smooth_bar(&mut cv, s(18.0), s(75.0), w as f32 - s(18.0), s(77.5), nos_f, 0x38bdf8, 0xa855f7, 0xffffff, 0.14);
 
-    // Compact bottom status row: turns/hazard, headlight, engine, door, fuel %
+    // Compact bottom status row: turns/hazard, headlight, engine, door, fuel %, nitro %
     let (lc, ll, rc, rl, _ec, _el, hc, hl, dc, dl, _ltc, _ltl) = lamp_colors(inp, 0x64748b);
-    let ry = s(92.0);
-    draw_turn_arrow(&mut cv, s(26.0), ry, k * 0.68, true, lc, ll);
-    draw_hazard_icon(&mut cv, s(48.0), ry, k * 0.68, hc, hl);
-    draw_turn_arrow(&mut cv, s(70.0), ry, k * 0.68, false, rc, rl);
+    let ry = s(98.0);
+    draw_turn_arrow(&mut cv, s(26.0), ry, k * 0.66, true, lc, ll);
+    draw_hazard_icon(&mut cv, s(47.0), ry, k * 0.66, hc, hl);
+    draw_turn_arrow(&mut cv, s(68.0), ry, k * 0.66, false, rc, rl);
 
     let (lt_txt, lt_col) = headlight_tag(inp);
-    draw_headlight_icon(&mut cv, s(104.0), ry, k * 0.68, lt_col, inp.cl.high_beam, inp.cl.lights_auto);
-    cv.text(lt_txt, s(116.0), ry - s(9.0), s(160.0), ry + s(9.0), lt_col, s(9.0), 700, false, DT_LEFT);
+    draw_headlight_icon(&mut cv, s(98.0), ry, k * 0.66, lt_col, inp.cl.high_beam, inp.cl.lights_auto);
+    cv.text(lt_txt, s(109.0), ry - s(9.0), s(152.0), ry + s(9.0), lt_col, s(9.0), 700, false, DT_LEFT);
 
     let (eng_txt, eng_col) = engine_tag(inp, true);
-    draw_engine_icon(&mut cv, s(174.0), ry, k * 0.68, eng_col);
-    cv.text(eng_txt, s(186.0), ry - s(9.0), s(212.0), ry + s(9.0), eng_col, s(9.0), 700, false, DT_LEFT);
+    draw_engine_icon(&mut cv, s(166.0), ry, k * 0.66, eng_col);
+    cv.text(eng_txt, s(178.0), ry - s(9.0), s(204.0), ry + s(9.0), eng_col, s(9.0), 700, false, DT_LEFT);
 
-    draw_door_icon(&mut cv, s(226.0), ry, k * 0.68, if dl { dc } else { 0xdbe4f0 }, dl);
+    draw_door_icon(&mut cv, s(216.0), ry, k * 0.66, if dl { dc } else { 0xdbe4f0 }, dl);
 
     let fuel_f = inp.fuel_shown.unwrap_or(0.0);
     let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
     let f_col = if low_fuel && inp.blink { 0xf87171 } else if low_fuel { 0x993333 } else { 0xf8fafc };
-    draw_fuel_icon(&mut cv, s(258.0), ry, k * 0.68, f_col);
-    cv.text(inp.fuel_pct_str(), s(268.0), ry - s(9.0), w as f32 - s(14.0), ry + s(9.0), f_col, s(10.0), 700, false, DT_RIGHT);
+    draw_fuel_icon(&mut cv, s(246.0), ry, k * 0.66, f_col);
+    cv.text(inp.fuel_pct_str(), s(255.0), ry - s(9.0), s(296.0), ry + s(9.0), f_col, s(9.5), 700, false, DT_RIGHT);
+
+    let n_col = if inp.has_nitro() { 0x7dd3fc } else { 0x64748b };
+    draw_nitro_icon(&mut cv, s(312.0), ry, k * 0.66, n_col);
+    cv.text(inp.nitro_short_str(), s(320.0), ry - s(9.0), w as f32 - s(16.0), ry + s(9.0), n_col, s(9.5), 700, false, DT_RIGHT);
 
     cv.finish()
 }
 
-// STYLE 19: LEONIDA SUNSET PILL (Sleek horizontal floating capsule + bottom sunset RPM hairline)
+// STYLE 19: LEONIDA SUNSET PILL (Sleek horizontal floating capsule + bottom sunset RPM hairline + Nitro)
 fn render_leonida_sunset_pill(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
-    let w = s(498.0).round() as i32;
+    let w = s(558.0).round() as i32;
     let h = s(64.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
@@ -2847,7 +2980,7 @@ fn render_leonida_sunset_pill(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u3
     cv.fill_rrect(gl, gt, gr, gb, s(12.0), g_col, 0.18);
     cv.text(inp.gear_str(), gl, gt, gr, gb, g_col, s(13.0), 800, false, DT_CENTER);
 
-    // Sec 4: Engine + Door + Fuel %
+    // Sec 4: Engine + Door + Fuel % + Nitro %
     let (eng_txt, eng_col) = engine_tag(inp, true);
     draw_engine_icon(&mut cv, s(354.0), cy, k * 0.72, eng_col);
     cv.text(eng_txt, s(366.0), cy - s(10.0), s(392.0), cy + s(10.0), eng_col, s(9.5), 700, false, DT_LEFT);
@@ -2857,21 +2990,27 @@ fn render_leonida_sunset_pill(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u3
     let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
     let f_col = if low_fuel && inp.blink { 0xf87171 } else if low_fuel { 0x993333 } else { 0xf8fafc };
     draw_fuel_icon(&mut cv, s(430.0), cy, k * 0.72, f_col);
-    cv.text(inp.fuel_pct_str(), s(440.0), cy - s(10.0), w as f32 - s(20.0), cy + s(10.0), f_col, s(10.0), 700, false, DT_RIGHT);
+    cv.text(inp.fuel_pct_str(), s(440.0), cy - s(10.0), s(480.0), cy + s(10.0), f_col, s(9.5), 700, false, DT_RIGHT);
 
-    // Bottom 3px Sunset Gradient RPM bar (teal -> coral -> pink)
+    let n_col = if inp.has_nitro() { 0x7dd3fc } else { 0x64748b };
+    draw_nitro_icon(&mut cv, s(496.0), cy, k * 0.72, n_col);
+    cv.text(inp.nitro_short_str(), s(504.0), cy - s(10.0), w as f32 - s(20.0), cy + s(10.0), n_col, s(9.5), 700, false, DT_RIGHT);
+
+    // Bottom 3px Sunset Gradient RPM bar (left 72%) + Electric Nitro bar (right 26%)
     let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
-    draw_smooth_bar(&mut cv, s(34.0), b - s(5.0), w as f32 - s(34.0), b - s(1.5), rpm_f, 0x3be8d0, 0xff4b91, 0x242636, 0.75);
+    let split = s(406.0);
+    draw_smooth_bar(&mut cv, s(34.0), b - s(5.0), split - s(6.0), b - s(1.5), rpm_f, 0x3be8d0, 0xff4b91, 0x242636, 0.75);
+    draw_smooth_bar(&mut cv, split + s(6.0), b - s(5.0), w as f32 - s(34.0), b - s(1.5), inp.nitro_frac(), 0x38bdf8, 0xa855f7, 0x242636, 0.75);
 
     cv.finish()
 }
 
-// STYLE 20: OCEAN DRIVE ART DECO (Geometric Miami glass + teal left & coral right edge bars + gold gear)
+// STYLE 20: OCEAN DRIVE ART DECO (Geometric Miami glass + teal left & coral right edge bars + gold gear + Nitro)
 fn render_ocean_drive_deco(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
     let w = s(318.0).round() as i32;
-    let h = s(152.0).round() as i32;
+    let h = s(170.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
     let (l, t, r, b) = (s(6.0), s(6.0), w as f32 - s(6.0), h as f32 - s(6.0));
@@ -2889,7 +3028,7 @@ fn render_ocean_drive_deco(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)
     cv.text(g_lbl, w as f32 - s(80.0), s(24.0), w as f32 - s(22.0), s(52.0), g_col, s(18.0), 700, false, DT_RIGHT);
     cv.line(w as f32 - s(64.0), s(54.0), w as f32 - s(22.0), s(54.0), s(1.0), g_col, 0.92);
 
-    // Two clean hairline bars: RPM & COMB
+    // Three clean hairline bars: RPM, COMB & NITRO
     let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
     let rpm_col = if rpm_f > 0.82 { 0xf87171 } else if rpm_f > 0.65 { 0xff7e5f } else { 0xf8fafc };
     cv.text("RPM", s(22.0), s(65.0), s(62.0), s(80.0), 0xa8b4c8, s(9.0), 600, false, DT_LEFT);
@@ -2902,10 +3041,15 @@ fn render_ocean_drive_deco(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)
     draw_smooth_bar(&mut cv, s(66.0), s(90.0), w as f32 - s(60.0), s(93.5), fuel_f, f_col, f_col, 0x2d3448, 0.85);
     cv.text(inp.fuel_pct_str(), w as f32 - s(56.0), s(83.0), w as f32 - s(22.0), s(100.0), if low_fuel { 0xf87171 } else { 0xe2e8f0 }, s(9.5), 700, false, DT_RIGHT);
 
+    let nos_c = if inp.has_nitro() { 0x38bdf8 } else { 0x64748b };
+    cv.text("NITRO", s(22.0), s(103.0), s(62.0), s(118.0), if inp.has_nitro() { 0xbae6fd } else { 0x7c8696 }, s(9.0), 600, false, DT_LEFT);
+    draw_smooth_bar(&mut cv, s(66.0), s(109.0), w as f32 - s(60.0), s(112.5), inp.nitro_frac(), 0x38bdf8, 0xa855f7, 0x2d3448, 0.85);
+    cv.text(inp.nitro_short_str(), w as f32 - s(56.0), s(102.0), w as f32 - s(22.0), s(119.0), nos_c, s(9.5), 700, false, DT_RIGHT);
+
     // Bottom icon bar
-    cv.line(s(22.0), s(108.0), w as f32 - s(22.0), s(108.0), s(0.8), 0x293044, 0.9);
+    cv.line(s(22.0), s(126.0), w as f32 - s(22.0), s(126.0), s(0.8), 0x293044, 0.9);
     let (lc, ll, rc, rl, _ec, _el, hc, hl, dc, dl, _ltc, _ltl) = lamp_colors(inp, 0x525c72);
-    let ry = s(126.0);
+    let ry = s(144.0);
     draw_turn_arrow(&mut cv, s(32.0), ry, k * 0.72, true, lc, ll);
     draw_hazard_icon(&mut cv, s(54.0), ry, k * 0.72, hc, hl);
     draw_turn_arrow(&mut cv, s(76.0), ry, k * 0.72, false, rc, rl);
@@ -2923,12 +3067,12 @@ fn render_ocean_drive_deco(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)
     cv.finish()
 }
 
-// STYLE 21: ZERO-CLUTTER CONTEXTUAL (Minimal permanent core + dynamic top alert chips when active)
+// STYLE 21: ZERO-CLUTTER CONTEXTUAL (Minimal permanent core + dynamic top alert chips + Nitro)
 fn render_zero_clutter_ctx(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
     let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
     let s = |v: f32| v * k;
-    let w = s(304.0).round() as i32;
-    let h = s(98.0).round() as i32;
+    let w = s(352.0).round() as i32;
+    let h = s(104.0).round() as i32;
     let mut cv = Canvas::new(w, h);
 
     // Collect contextual alert chips (ONLY shown when active!)
@@ -2981,25 +3125,30 @@ fn render_zero_clutter_ctx(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)
     cv.fill_rrect(cl, ct, cr, cb, s(14.0), 0x0c0e16, 0.74);
     cv.stroke_rrect(cl, ct, cr, cb, s(14.0), s(0.9), |_, _| 0x333a4e, 0.70);
 
-    cv.text(format!("{:03}", inp.speed_display.round() as u32), cl + s(12.0), ct + s(6.0), cl + s(92.0), cb - s(6.0), 0xf8fafc, s(34.0), 700, false, DT_LEFT);
-    cv.text(inp.unit.to_uppercase(), cl + s(82.0), ct + s(27.0), cl + s(132.0), cb - s(10.0), 0xa0aec0, s(8.5), 700, false, DT_LEFT);
+    cv.text(format!("{:03}", inp.speed_display.round() as u32), cl + s(12.0), ct + s(8.0), cl + s(92.0), cb - s(8.0), 0xf8fafc, s(34.0), 700, false, DT_LEFT);
+    cv.text(inp.unit.to_uppercase(), cl + s(82.0), ct + s(30.0), cl + s(130.0), cb - s(10.0), 0xa0aec0, s(8.5), 700, false, DT_LEFT);
 
-    // Right meta column: M:4 + mini headlight + fuel % over hairline RPM bar
-    let mx0 = cl + s(146.0);
+    // Right meta column: M:4 + mini headlight + fuel % + nitro % over RPM & Nitro hairlines
+    let mx0 = cl + s(136.0);
     let mx1 = cr - s(12.0);
     let g_col = if inp.near_redline && inp.blink { 0xf87171 } else { 0x3be8d0 };
-    cv.text(format!("{}: {}", if inp.pt { "M" } else { "G" }, inp.gear_str()), mx0, ct + s(11.0), mx0 + s(38.0), ct + s(31.0), g_col, s(11.5), 800, false, DT_LEFT);
+    cv.text(format!("{}: {}", if inp.pt { "M" } else { "G" }, inp.gear_str()), mx0, ct + s(9.0), mx0 + s(36.0), ct + s(29.0), g_col, s(11.0), 800, false, DT_LEFT);
 
     let (_lt_txt, lt_col) = headlight_tag(inp);
-    draw_headlight_icon(&mut cv, mx0 + s(50.0), ct + s(21.0), k * 0.65, lt_col, inp.cl.high_beam, inp.cl.lights_auto);
+    draw_headlight_icon(&mut cv, mx0 + s(48.0), ct + s(19.0), k * 0.64, lt_col, inp.cl.high_beam, inp.cl.lights_auto);
 
     let f_col = if low_fuel { 0xf87171 } else { 0xf8fafc };
-    draw_fuel_icon(&mut cv, mx0 + s(78.0), ct + s(21.0), k * 0.65, f_col);
-    cv.text(inp.fuel_pct_str(), mx0 + s(86.0), ct + s(11.0), mx1, ct + s(31.0), f_col, s(10.0), 700, false, DT_RIGHT);
+    draw_fuel_icon(&mut cv, mx0 + s(78.0), ct + s(19.0), k * 0.64, f_col);
+    cv.text(inp.fuel_pct_str(), mx0 + s(86.0), ct + s(9.0), mx0 + s(124.0), ct + s(29.0), f_col, s(9.5), 700, false, DT_RIGHT);
+
+    let n_col = if inp.has_nitro() { 0x7dd3fc } else { 0x64748b };
+    draw_nitro_icon(&mut cv, mx0 + s(140.0), ct + s(19.0), k * 0.64, n_col);
+    cv.text(inp.nitro_short_str(), mx0 + s(148.0), ct + s(9.0), mx1, ct + s(29.0), n_col, s(9.5), 700, false, DT_RIGHT);
 
     let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
     let rpm_col = if rpm_f > 0.82 { 0xf87171 } else if rpm_f > 0.65 { 0xff7e5f } else { 0xf8fafc };
-    draw_smooth_bar(&mut cv, mx0, ct + s(39.0), mx1, ct + s(42.5), rpm_f, rpm_col, rpm_col, 0x2d3448, 0.85);
+    draw_smooth_bar(&mut cv, mx0, ct + s(36.0), mx1, ct + s(39.5), rpm_f, rpm_col, rpm_col, 0x2d3448, 0.85);
+    draw_smooth_bar(&mut cv, mx0, ct + s(45.0), mx1, ct + s(48.0), inp.nitro_frac(), 0x38bdf8, 0xa855f7, 0x2d3448, 0.85);
 
     cv.finish()
 }
@@ -3040,6 +3189,7 @@ mod tests {
                 lights_on: true,
                 high_beam: false,
                 nitrous: false,
+                nitrous_level: Some(0.68),
             },
             blink: true,
             pt: true,

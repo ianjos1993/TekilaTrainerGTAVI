@@ -1659,6 +1659,23 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
         Row::Action(203) => {
             speed_unit(true);
         }
+        Row::Action(33) => {
+            static CONFIRM_MAX_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let now = unsafe { GetTickCount64() };
+            let until = CONFIRM_MAX_UNTIL.load(Ordering::Relaxed);
+            if now >= until {
+                CONFIRM_MAX_UNTIL.store(now.saturating_add(6000), Ordering::Relaxed);
+                m.status = if crate::lang::is_pt() {
+                    "Confirmar upgrade máximo? Pressione Enter novamente em até 6s".into()
+                } else {
+                    "Confirm max out upgrades? Press Enter again within 6s".into()
+                };
+                return None;
+            }
+            CONFIRM_MAX_UNTIL.store(0, Ordering::Relaxed);
+            let g = *g;
+            job = Some(Box::new(move || run_action(&g, 33)));
+        }
         Row::Action(i) if i < 3 || i == 45 => {
             let i = if i == 45 { 3 } else { i };
             if i == 2 {
@@ -2720,7 +2737,7 @@ fn render_gauge(client_h: i32, speed: f32, top: f32, preview: bool) -> Option<(i
             fuel: Some(0.72), infinite_fuel: false, rpm: Some(3200.0), max_rpm: 7000.0,
             gear: 3, engine_health: 0.92, tank_health: 0.96, engine_on: true,
             door_open: false, ind_left: false, ind_right: false, hazards: false,
-            lights_auto: true, lights_on: true, high_beam: false, nitrous: false,
+            lights_auto: true, lights_on: true, high_beam: false, nitrous: false, nitrous_level: Some(0.68),
         }
     } else {
         crate::toggles::cluster()
@@ -2821,8 +2838,15 @@ fn render_gauge(client_h: i32, speed: f32, top: f32, preview: bool) -> Option<(i
     };
 
     let mut cover = vec![0u32; (w * total_h) as usize];
-    let pad_x = s(14.0);
-    let split_x = pad_x + (w as f32 - pad_x * 2.0) * 0.56;
+    let pad_x = s(12.0);
+    let col_gap = s(10.0);
+    let col_w = (w as f32 - pad_x * 2.0 - col_gap * 2.0) / 3.0;
+    let c0_l = pad_x;
+    let c0_r = c0_l + col_w;
+    let c1_l = c0_r + col_gap;
+    let c1_r = c1_l + col_w;
+    let c2_l = c1_r + col_gap;
+    let c2_r = w as f32 - pad_x;
     let eng_pct = (cl.engine_health * 100.0).clamp(0.0, 100.0).round() as u32;
     let ltx = w as f32 * 0.72;
     let ty = top_h as f32 * 0.52;
@@ -2899,36 +2923,61 @@ fn render_gauge(client_h: i32, speed: f32, top: f32, preview: bool) -> Option<(i
         put("x1000", rcx, rcy - rr0 * 0.27, micro);
         put(&gear_text, rcx, gear_cy, gear_f);
 
-        // Bottom integrated telemetry text: Fuel (left) + Engine health (right)
-        SelectObject(dc, tiny);
+        // Bottom integrated telemetry text: Fuel (left) + Nitro (center) + Engine health (right)
+        SelectObject(dc, micro);
         let fuel_lbl = wide(if pt { "COMB." } else { "FUEL" });
         let mut rl = RECT {
-            left: (pad_x + s(15.0)) as i32,
+            left: (c0_l + s(13.0)) as i32,
             top: bot_y + s(5.0).round() as i32,
-            right: (split_x - s(52.0)) as i32,
+            right: (c0_r - s(30.0)) as i32,
             bottom: bot_y + s(21.0).round() as i32,
         };
         DrawTextW(dc, fuel_lbl.as_ptr(), (fuel_lbl.len() - 1) as i32, &mut rl, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
 
         let fuel_pct_s = match fuel_shown {
-            Some(frac) if cl.infinite_fuel => format!("INF {}%", (frac * 100.0).round() as u32),
+            Some(frac) if cl.infinite_fuel => format!("∞{}%", (frac * 100.0).round() as u32),
             Some(frac) => format!("{}%", (frac * 100.0).round() as u32),
-            None => "N/A".into(),
+            None => "--".into(),
         };
         let fp_w = wide(&fuel_pct_s);
         let mut rfp = RECT {
-            left: (pad_x + s(62.0)) as i32,
+            left: (c0_l + s(42.0)) as i32,
             top: bot_y + s(5.0).round() as i32,
-            right: (split_x - s(10.0)) as i32,
+            right: c0_r as i32,
             bottom: bot_y + s(21.0).round() as i32,
         };
         DrawTextW(dc, fp_w.as_ptr(), (fp_w.len() - 1) as i32, &mut rfp, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
 
+        let nos_lbl = wide("NITRO");
+        let mut rnl = RECT {
+            left: (c1_l + s(12.0)) as i32,
+            top: bot_y + s(5.0).round() as i32,
+            right: (c1_r - s(26.0)) as i32,
+            bottom: bot_y + s(21.0).round() as i32,
+        };
+        DrawTextW(dc, nos_lbl.as_ptr(), (nos_lbl.len() - 1) as i32, &mut rnl, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+
+        let nos_pct_s = if cl.nitrous {
+            "∞".into()
+        } else if let Some(nf) = cl.nitrous_level {
+            format!("{}%", (nf * 100.0).clamp(0.0, 100.0).round() as u32)
+        } else {
+            "--".into()
+        };
+        let np_w = wide(&nos_pct_s);
+        let mut rnp = RECT {
+            left: (c1_l + s(44.0)) as i32,
+            top: bot_y + s(5.0).round() as i32,
+            right: c1_r as i32,
+            bottom: bot_y + s(21.0).round() as i32,
+        };
+        DrawTextW(dc, np_w.as_ptr(), (np_w.len() - 1) as i32, &mut rnp, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+
         let eng_lbl = wide(if pt { "MOTOR" } else { "ENG" });
         let mut rel = RECT {
-            left: (split_x + s(16.0)) as i32,
+            left: (c2_l + s(12.0)) as i32,
             top: bot_y + s(5.0).round() as i32,
-            right: (w as f32 - pad_x - s(36.0)) as i32,
+            right: (c2_r - s(28.0)) as i32,
             bottom: bot_y + s(21.0).round() as i32,
         };
         DrawTextW(dc, eng_lbl.as_ptr(), (eng_lbl.len() - 1) as i32, &mut rel, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
@@ -2936,9 +2985,9 @@ fn render_gauge(client_h: i32, speed: f32, top: f32, preview: bool) -> Option<(i
         let eng_right_s = if cl.engine_on { format!("{eng_pct}%") } else { "OFF".into() };
         let eng_pct_w = wide(&eng_right_s);
         let mut rep = RECT {
-            left: (split_x + s(48.0)) as i32,
+            left: (c2_l + s(44.0)) as i32,
             top: bot_y + s(5.0).round() as i32,
-            right: (w as f32 - pad_x) as i32,
+            right: c2_r as i32,
             bottom: bot_y + s(21.0).round() as i32,
         };
         DrawTextW(dc, eng_pct_w.as_ptr(), (eng_pct_w.len() - 1) as i32, &mut rep, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
@@ -3020,6 +3069,10 @@ fn render_gauge(client_h: i32, speed: f32, top: f32, preview: bool) -> Option<(i
     } else {
         (0x99183a, 0xcc2952, 0xff6b8b)
     };
+
+    let has_nos = cl.nitrous || cl.nitrous_level.is_some();
+    let nos_frac = if cl.nitrous { 1.0 } else { cl.nitrous_level.unwrap_or(0.0).clamp(0.0, 1.0) };
+    let nos_txt_col = if has_nos { 0x7dd3fc } else { DIM };
 
     let eng_frac = cl.engine_health.clamp(0.0, 1.0);
     let (e_c0, e_c1, e_txt_col, e_led_col): (u32, u32, u32, u32) = if !cl.engine_on {
@@ -3310,62 +3363,84 @@ fn render_gauge(client_h: i32, speed: f32, top: f32, preview: bool) -> Option<(i
                 }
             }
 
-            // --- BOTTOM INTEGRATED FUEL & ENGINE DECK ---
+            // --- BOTTOM INTEGRATED FUEL, NITRO & ENGINE DECK ---
             if y >= bot_y {
+                let ft_t = bot_y as f32 + s(27.0);
+                let ft_b = bot_y as f32 + s(37.0);
+                let ft_rad = (ft_b - ft_t) * 0.5;
+
                 // Mini fuel pump icon beside "COMB."
-                let fpx = pad_x + s(5.5);
+                let fpx = c0_l + s(4.5);
                 let fpy = bot_y as f32 + s(13.0);
-                let pump_body = sdf_rrect(px_f, py_f, fpx - s(4.0), fpy - s(5.5), fpx + s(2.5), fpy + s(5.5), s(1.0));
-                let pump_hose = seg_d(px_f, py_f, fpx + s(2.8), fpy - s(2.0), fpx + s(5.8), fpy + s(2.5));
-                let pump_cov = (0.6 - pump_body).clamp(0.0, 1.0).max((s(1.0) - pump_hose).clamp(0.0, 1.0));
+                let pump_body = sdf_rrect(px_f, py_f, fpx - s(3.5), fpy - s(4.8), fpx + s(2.2), fpy + s(4.8), s(0.9));
+                let pump_hose = seg_d(px_f, py_f, fpx + s(2.4), fpy - s(1.8), fpx + s(4.8), fpy + s(2.2));
+                let pump_cov = (0.6 - pump_body).clamp(0.0, 1.0).max((s(0.9) - pump_hose).clamp(0.0, 1.0));
                 if pump_cov > 0.0 {
                     let pcol = if fuel_low && blink { 0xff2455 } else { f_txt_col };
                     over(pcol, pump_cov);
                 }
 
                 // Fuel bar track & fill
-                let ft_l = pad_x;
-                let ft_r = split_x - s(10.0);
-                let ft_t = bot_y as f32 + s(27.0);
-                let ft_b = bot_y as f32 + s(37.0);
-                let ft_rad = (ft_b - ft_t) * 0.5;
-                let ft_cov = (0.5 - sdf_rrect(px_f, py_f, ft_l, ft_t, ft_r, ft_b, ft_rad)).clamp(0.0, 1.0);
+                let ft_cov = (0.5 - sdf_rrect(px_f, py_f, c0_l, ft_t, c0_r, ft_b, ft_rad)).clamp(0.0, 1.0);
                 if ft_cov > 0.0 {
                     over(0x241a3d, ft_cov);
                     if fuel_shown.is_some() && fuel_frac > 0.005 {
-                        let fill_r = ft_l + (ft_r - ft_l) * fuel_frac;
+                        let fill_r = c0_l + (c0_r - c0_l) * fuel_frac;
                         let f_edge = (fill_r - px_f + 0.5).clamp(0.0, 1.0) * ft_cov;
                         if f_edge > 0.0 {
-                            let gt = (px_f - ft_l) / (ft_r - ft_l).max(1.0);
+                            let gt = (px_f - c0_l) / (c0_r - c0_l).max(1.0);
                             over(lerp_col(f_c0, f_c1, gt), f_edge);
                         }
                     }
                 }
 
+                // Mini lightning icon beside "NITRO"
+                let npx = c1_l + s(5.0);
+                let npy = bot_y as f32 + s(13.0);
+                let n_d = seg_d(px_f, py_f, npx + s(1.5), npy - s(5.0), npx - s(2.6), npy + s(0.3))
+                    .min(seg_d(px_f, py_f, npx - s(2.6), npy + s(0.3), npx + s(2.2), npy + s(0.3)))
+                    .min(seg_d(px_f, py_f, npx + s(2.2), npy + s(0.3), npx - s(1.4), npy + s(5.0)));
+                let n_cov = (s(1.1) - n_d).clamp(0.0, 1.0);
+                if n_cov > 0.0 {
+                    over(if has_nos { 0x38bdf8 } else { DIM }, n_cov);
+                }
+
+                // Nitro bar track & fill
+                let nt_cov = (0.5 - sdf_rrect(px_f, py_f, c1_l, ft_t, c1_r, ft_b, ft_rad)).clamp(0.0, 1.0);
+                if nt_cov > 0.0 {
+                    over(0x241a3d, nt_cov);
+                    if nos_frac > 0.005 {
+                        let fill_r = c1_l + (c1_r - c1_l) * nos_frac;
+                        let n_edge = (fill_r - px_f + 0.5).clamp(0.0, 1.0) * nt_cov;
+                        if n_edge > 0.0 {
+                            let gt = (px_f - c1_l) / (c1_r - c1_l).max(1.0);
+                            over(lerp_col(0x00e5ff, 0xa855f7, gt), n_edge);
+                        }
+                    }
+                }
+
                 // Engine ON/OFF status LED beside "MOTOR"
-                let mlx = split_x + s(9.5);
+                let mlx = c2_l + s(5.0);
                 let mly = bot_y as f32 + s(13.0);
                 let m_dist = (px_f - mlx).hypot(py_f - mly);
-                let m_glow = (1.0 - m_dist / s(7.5)).clamp(0.0, 1.0);
+                let m_glow = (1.0 - m_dist / s(7.0)).clamp(0.0, 1.0);
                 if m_glow > 0.0 {
                     over(e_led_col, m_glow * m_glow * 0.40);
                 }
-                let m_dot = (s(2.8) + 0.5 - m_dist).clamp(0.0, 1.0);
+                let m_dot = (s(2.6) + 0.5 - m_dist).clamp(0.0, 1.0);
                 if m_dot > 0.0 {
                     over(e_led_col, m_dot);
                 }
 
                 // Engine health bar track & fill
-                let et_l = split_x + s(6.0);
-                let et_r = w as f32 - pad_x;
-                let et_cov = (0.5 - sdf_rrect(px_f, py_f, et_l, ft_t, et_r, ft_b, ft_rad)).clamp(0.0, 1.0);
+                let et_cov = (0.5 - sdf_rrect(px_f, py_f, c2_l, ft_t, c2_r, ft_b, ft_rad)).clamp(0.0, 1.0);
                 if et_cov > 0.0 {
                     over(0x241a3d, et_cov);
                     if eng_frac > 0.005 {
-                        let fill_r = et_l + (et_r - et_l) * eng_frac;
+                        let fill_r = c2_l + (c2_r - c2_l) * eng_frac;
                         let e_edge = (fill_r - px_f + 0.5).clamp(0.0, 1.0) * et_cov;
                         if e_edge > 0.0 {
-                            let gt = (px_f - et_l) / (et_r - et_l).max(1.0);
+                            let gt = (px_f - c2_l) / (c2_r - c2_l).max(1.0);
                             over(lerp_col(e_c0, e_c1, gt), e_edge);
                         }
                     }
@@ -3374,9 +3449,11 @@ fn render_gauge(client_h: i32, speed: f32, top: f32, preview: bool) -> Option<(i
                 // Crisp text overlay on bottom deck
                 let tc = (cover[(y * w + x) as usize] >> 8 & 0xff) as f32 / 255.0;
                 if tc > 0.0 {
-                    let txt_col = if px_f < split_x {
-                        if px_f > pad_x + s(60.0) { f_txt_col } else { 0xf4f0ff }
-                    } else if px_f > split_x + s(58.0) {
+                    let txt_col = if px_f < c0_r + col_gap * 0.5 {
+                        if px_f > c0_l + s(48.0) { f_txt_col } else { 0xf4f0ff }
+                    } else if px_f < c1_r + col_gap * 0.5 {
+                        if px_f > c1_l + s(48.0) { nos_txt_col } else if has_nos { 0xbae6fd } else { DIM }
+                    } else if px_f > c2_l + s(48.0) {
                         e_txt_col
                     } else {
                         0xf4f0ff

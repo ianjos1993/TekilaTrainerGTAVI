@@ -149,6 +149,7 @@ const SEE_THROUGH_ALPHA: u64 = 110;
 pub static SPEED: AtomicU32 = AtomicU32::new(0x7fc0_0000);
 static TOP_SPEED: AtomicU32 = AtomicU32::new(0);
 pub static FUEL_FRAC: AtomicU32 = AtomicU32::new(0x7fc0_0000);
+pub static NITROUS_FRAC: AtomicU32 = AtomicU32::new(0x7fc0_0000);
 pub static RPM: AtomicU32 = AtomicU32::new(0x7fc0_0000);
 static MAX_RPM: AtomicU32 = AtomicU32::new(0);
 pub const GEAR_NONE: i32 = -128;
@@ -216,7 +217,7 @@ fn drivetrain_fns_ok(base: u64) -> (bool, bool, bool) {
     })
 }
 
-fn read_vehicle_drivetrain(car: [u64; 2], speed_kmh: f32, eng_on: bool) -> (Option<f32>, Option<f32>, i32) {
+fn read_vehicle_drivetrain(car: [u64; 2], speed_kmh: f32, eng_on: bool) -> (Option<f32>, Option<f32>, i32, Option<f32>) {
     let base = crate::scriptthread::game_base();
     let (eng_ok, trans_ok, ctrl_ok) = if base != 0 { drivetrain_fns_ok(base) } else { (false, false, false) };
     let entity_id = if eng_ok || trans_ok || ctrl_ok {
@@ -230,10 +231,20 @@ fn read_vehicle_drivetrain(car: [u64; 2], speed_kmh: f32, eng_on: bool) -> (Opti
 
     let mut rpm: Option<f32> = None;
     let mut max_rpm: Option<f32> = None;
+    let mut nitrous_frac: Option<f32> = None;
     if let Some(id) = entity_id.filter(|_| eng_ok) {
         let get_eng: unsafe extern "system" fn(u32) -> u64 = unsafe { std::mem::transmute(base + ENGINE_COMP_RVA) };
         let comp = unsafe { get_eng(id) };
         if crate::mem::ptr_ok(comp) {
+            // Verified against 1.0.2.1 SET_NITROUS_LEVEL (0x4aa0f10) & HAS_NITROUS (0x4aa94d0):
+            // comp + 0xa4 = current nitrous level (f32), comp + 0xa8 = nitrous tank capacity (f32 > 0 iff fitted).
+            if let (Some(cur), Some(cap)) = (crate::mem::read::<f32>(comp + 0xa4), crate::mem::read::<f32>(comp + 0xa8))
+                && cur.is_finite()
+                && cap.is_finite()
+                && cap > 0.001
+            {
+                nitrous_frac = Some((cur / cap).clamp(0.0, 1.0));
+            }
             let count = crate::mem::read::<u32>(comp + 0xec).unwrap_or(0).min(8);
             let arr = crate::mem::read::<u64>(comp + 0xf0).unwrap_or(0);
             if count > 0 && crate::mem::ptr_ok(arr) {
@@ -300,7 +311,7 @@ fn read_vehicle_drivetrain(car: [u64; 2], speed_kmh: f32, eng_on: bool) -> (Opti
         GEAR_NONE
     };
 
-    (rpm, max_rpm, gear)
+    (rpm, max_rpm, gear, nitrous_frac)
 }
 
 /// GTA VI vehicle health natives (`GET_VEHICLE_ENGINE_HEALTH`, `GET_VEHICLE_PETROL_TANK_HEALTH`)
@@ -629,6 +640,7 @@ pub struct ClusterState {
     pub lights_on: bool,
     pub high_beam: bool,
     pub nitrous: bool,
+    pub nitrous_level: Option<f32>, // live 0.0..=1.0 when nitrous kit is fitted (or 1.0 if unlimited)
 }
 
 pub fn cluster() -> ClusterState {
@@ -658,6 +670,13 @@ pub fn cluster() -> ClusterState {
     let rpm = (is_on(SPEEDO) && raw_rpm.is_finite() && raw_rpm >= 0.0).then_some(raw_rpm);
     let raw_max = f32::from_bits(MAX_RPM.load(Ordering::Relaxed));
     let max_rpm = if raw_max.is_finite() && raw_max > 1000.0 { raw_max } else { 8000.0 };
+    let raw_nos = f32::from_bits(NITROUS_FRAC.load(Ordering::Relaxed));
+    let unlimited_nos = is_on(NITROUS);
+    let nitrous_level = if unlimited_nos {
+        Some(1.0)
+    } else {
+        (is_on(SPEEDO) && raw_nos.is_finite()).then(|| raw_nos.clamp(0.0, 1.0))
+    };
     ClusterState {
         fuel: fuel_fraction(),
         infinite_fuel: is_on(FUEL),
@@ -674,7 +693,8 @@ pub fn cluster() -> ClusterState {
         lights_auto,
         lights_on,
         high_beam,
-        nitrous: is_on(NITROUS),
+        nitrous: unlimited_nos,
+        nitrous_level,
     }
 }
 
@@ -824,10 +844,11 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
                 TANK_HEALTH.store(tank_h.to_bits(), Ordering::Relaxed);
                 let eng_on = native(IS_VEHICLE_ENGINE_ON, &car).is_some_and(|r| r[0] & 0xff != 0);
                 let speed_kmh = if speed_ms.is_finite() { speed_ms * 3.6 } else { 0.0 };
-                let (rpm_opt, max_rpm_opt, gear_code) = read_vehicle_drivetrain(car, speed_kmh, eng_on);
+                let (rpm_opt, max_rpm_opt, gear_code, nos_opt) = read_vehicle_drivetrain(car, speed_kmh, eng_on);
                 RPM.store(rpm_opt.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
                 MAX_RPM.store(max_rpm_opt.unwrap_or(0.0).to_bits(), Ordering::Relaxed);
                 GEAR.store(gear_code, Ordering::Relaxed);
+                NITROUS_FRAC.store(nos_opt.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
                 let door_open = (0..6).any(|d| {
                     native(GET_VEHICLE_DOOR_ANGLE_RATIO, &[car[0], car[1], d])
                         .is_some_and(|r| f32::from_bits(r[0] as u32) > 0.1)
@@ -856,6 +877,7 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
             } else {
                 LAST_CAR_HANDLE.store(0, Ordering::Relaxed);
                 FUEL_FRAC.store(f32::NAN.to_bits(), Ordering::Relaxed);
+                NITROUS_FRAC.store(f32::NAN.to_bits(), Ordering::Relaxed);
                 RPM.store(f32::NAN.to_bits(), Ordering::Relaxed);
                 MAX_RPM.store(0, Ordering::Relaxed);
                 GEAR.store(GEAR_NONE, Ordering::Relaxed);
@@ -1071,6 +1093,7 @@ fn restore(i: usize, c: &Ctx) {
         SPEEDO => {
             SPEED.store(f32::NAN.to_bits(), Ordering::Relaxed);
             FUEL_FRAC.store(f32::NAN.to_bits(), Ordering::Relaxed);
+            NITROUS_FRAC.store(f32::NAN.to_bits(), Ordering::Relaxed);
             RPM.store(f32::NAN.to_bits(), Ordering::Relaxed);
             MAX_RPM.store(0, Ordering::Relaxed);
             GEAR.store(GEAR_NONE, Ordering::Relaxed);
@@ -1553,6 +1576,22 @@ mod tests {
         let h = cluster();
         assert!(h.ind_left && h.ind_right && h.hazards && !h.lights_auto);
         CLUSTER_FLAGS.store(1, Ordering::Relaxed);
+
+        // Live nitrous fraction & unlimited nitrous override
+        super::NITROUS_FRAC.store(0.65f32.to_bits(), Ordering::Relaxed);
+        super::ON.fetch_or(1 << super::SPEEDO, Ordering::Relaxed);
+        super::ON.fetch_and(!(1 << super::NITROUS), Ordering::Relaxed);
+        let c_nos = cluster();
+        assert!((c_nos.nitrous_level.unwrap() - 0.65).abs() < 1e-4);
+        assert!(!c_nos.nitrous);
+
+        super::ON.fetch_or(1 << super::NITROUS, Ordering::Relaxed);
+        let c_inf = cluster();
+        assert_eq!(c_inf.nitrous_level, Some(1.0));
+        assert!(c_inf.nitrous);
+
+        super::ON.fetch_and(!((1 << super::NITROUS) | (1 << super::SPEEDO)), Ordering::Relaxed);
+        super::NITROUS_FRAC.store(f32::NAN.to_bits(), Ordering::Relaxed);
     }
 
     #[test]
