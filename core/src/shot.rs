@@ -5,7 +5,10 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Storage::Xps::PrintWindow;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClientRect, GetWindowThreadProcessId, IsWindowVisible};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, GetWindowThreadProcessId,
+    IsWindowVisible, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+};
 use windows_sys::core::BOOL;
 
 const SCALE: usize = 4;
@@ -16,7 +19,14 @@ unsafe extern "system" fn pick(h: HWND, out: LPARAM) -> BOOL {
         GetWindowThreadProcessId(h, &mut pid);
         let mut r: RECT = std::mem::zeroed();
         GetClientRect(h, &mut r);
-        if pid == GetCurrentProcessId() && IsWindowVisible(h) != 0 && r.right - r.left > 320 && !crate::menu::is_overlay(h) && !crate::esp::is_overlay(h) {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        if pid == GetCurrentProcessId()
+            && IsWindowVisible(h) != 0
+            && r.right - r.left > 320
+            && (ex & (WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW)) == 0
+            && !crate::menu::is_overlay(h)
+            && !crate::esp::is_overlay(h)
+        {
             *(out as *mut HWND) = h;
             return 0;
         }

@@ -170,14 +170,14 @@ dependencies = [
 
 [[package]]
 name = "tekila-trainer"
-version = "1.2.12"
+version = "1.2.13"
 dependencies = [
  "windows-sys",
 ]
 
 [[package]]
 name = "tekila-trainer-core"
-version = "1.2.12"
+version = "1.2.13"
 dependencies = [
  "png",
  "toml",

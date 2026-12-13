@@ -12,7 +12,12 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, W
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
-use windows_sys::Win32::UI::Input::{GetRawInputData, HRAWINPUT, RAWINPUTHEADER, RID_HEADER, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE};
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+use windows_sys::Win32::UI::Input::{
+    GetRawInputData, GetRegisteredRawInputDevices, HRAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
+    RID_HEADER, RIDEV_INPUTSINK, RIDEV_REMOVE, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
+    RegisterRawInputDevices,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -3596,6 +3601,327 @@ fn remove_game_wndproc() {
     }
 }
 
+const MAX_RAW_SINKS: usize = 16;
+static RAW_SINK_HWND: [AtomicUsize; MAX_RAW_SINKS] = [const { AtomicUsize::new(0) }; MAX_RAW_SINKS];
+static RAW_SINK_ORIG: [AtomicUsize; MAX_RAW_SINKS] = [const { AtomicUsize::new(0) }; MAX_RAW_SINKS];
+static IN_RAW_SINK_WNDPROC: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Clone, Copy)]
+struct SavedRid {
+    flags: u32,
+    target: usize,
+}
+
+struct RawCaptureSlot {
+    active: bool,
+    owner: usize,
+    saved: Option<SavedRid>,
+}
+
+impl RawCaptureSlot {
+    const fn new() -> Self {
+        Self { active: false, owner: 0, saved: None }
+    }
+}
+
+struct RawCaptureState {
+    mouse: RawCaptureSlot,
+    kbd: RawCaptureSlot,
+}
+
+static RAW_CAPTURE: Mutex<RawCaptureState> = Mutex::new(RawCaptureState {
+    mouse: RawCaptureSlot::new(),
+    kbd: RawCaptureSlot::new(),
+});
+
+struct RawSinkInFlightGuard;
+impl Drop for RawSinkInFlightGuard {
+    fn drop(&mut self) {
+        IN_RAW_SINK_WNDPROC.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+unsafe extern "system" fn raw_sink_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    IN_RAW_SINK_WNDPROC.fetch_add(1, Ordering::SeqCst);
+    let _g = RawSinkInFlightGuard;
+    let h_key = hwnd as usize;
+    let mut orig = 0usize;
+    let mut slot_idx = None;
+    for i in 0..MAX_RAW_SINKS {
+        if RAW_SINK_HWND[i].load(Ordering::SeqCst) == h_key {
+            orig = RAW_SINK_ORIG[i].load(Ordering::SeqCst);
+            slot_idx = Some(i);
+            break;
+        }
+    }
+    if msg == WM_NCDESTROY {
+        if let Some(i) = slot_idx {
+            RAW_SINK_HWND[i].store(0, Ordering::SeqCst);
+            RAW_SINK_ORIG[i].store(0, Ordering::SeqCst);
+        }
+    } else if block_game_input() {
+        unsafe {
+            match msg {
+                WM_INPUT => {
+                    let mut hdr: RAWINPUTHEADER = std::mem::zeroed();
+                    let mut sz = std::mem::size_of::<RAWINPUTHEADER>() as u32;
+                    let ok = GetRawInputData(
+                        lp as HRAWINPUT,
+                        RID_HEADER,
+                        &mut hdr as *mut _ as *mut _,
+                        &mut sz,
+                        std::mem::size_of::<RAWINPUTHEADER>() as u32,
+                    );
+                    if ok != u32::MAX
+                        && (hdr.dwType == RIM_TYPEMOUSE
+                            || (hdr.dwType == RIM_TYPEKEYBOARD && crate::dashboard::is_typing()))
+                    {
+                        DefWindowProcW(hwnd, msg, wp, lp);
+                        return 0;
+                    }
+                }
+                WM_MOUSEMOVE
+                | WM_LBUTTONDOWN
+                | WM_LBUTTONUP
+                | WM_LBUTTONDBLCLK
+                | WM_RBUTTONDOWN
+                | WM_RBUTTONUP
+                | WM_RBUTTONDBLCLK
+                | WM_MBUTTONDOWN
+                | WM_MBUTTONUP
+                | WM_MBUTTONDBLCLK
+                | WM_MOUSEWHEEL
+                | WM_MOUSEHWHEEL
+                | WM_XBUTTONDOWN
+                | WM_XBUTTONUP
+                | WM_XBUTTONDBLCLK => {
+                    return 0;
+                }
+                _ => {}
+            }
+        }
+    }
+    unsafe {
+        if orig != 0 {
+            let f: WNDPROC = Some(std::mem::transmute::<usize, unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT>(orig));
+            CallWindowProcW(f, hwnd, msg, wp, lp)
+        } else {
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+    }
+}
+
+unsafe fn subclass_raw_sink(target: HWND, overlay: HWND) {
+    if target.is_null() || target == overlay || target as usize == GAME_HWND.load(Ordering::SeqCst) {
+        return;
+    }
+    unsafe {
+        if IsWindow(target) == 0 {
+            return;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(target, &mut pid);
+        if pid != GetCurrentProcessId() {
+            return;
+        }
+        let key = target as usize;
+        for slot in &RAW_SINK_HWND {
+            if slot.load(Ordering::SeqCst) == key {
+                return;
+            }
+        }
+        let our = raw_sink_wndproc as *const () as usize as isize;
+        let cur = GetWindowLongPtrW(target, GWLP_WNDPROC);
+        let def_w = DefWindowProcW as *const () as usize as isize;
+        let def_a = DefWindowProcA as *const () as usize as isize;
+        let game_wp = game_wndproc as *const () as usize as isize;
+        if cur == 0 || cur == our || cur == game_wp || cur == def_w || cur == def_a {
+            return;
+        }
+        for i in 0..MAX_RAW_SINKS {
+            if RAW_SINK_HWND[i].compare_exchange(0, key, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                RAW_SINK_ORIG[i].store(cur as usize, Ordering::SeqCst);
+                let prev = SetWindowLongPtrW(target, GWLP_WNDPROC, our);
+                if prev == 0 || prev == our {
+                    RAW_SINK_HWND[i].store(0, Ordering::SeqCst);
+                    RAW_SINK_ORIG[i].store(0, Ordering::SeqCst);
+                } else {
+                    RAW_SINK_ORIG[i].store(prev as usize, Ordering::SeqCst);
+                }
+                break;
+            }
+        }
+    }
+}
+
+unsafe fn query_raw_devices() -> Vec<RAWINPUTDEVICE> {
+    unsafe {
+        let mut count = 0u32;
+        let sz = std::mem::size_of::<RAWINPUTDEVICE>() as u32;
+        if GetRegisteredRawInputDevices(std::ptr::null_mut(), &mut count, sz) == u32::MAX && count == 0 {
+            return Vec::new();
+        }
+        if count == 0 {
+            return Vec::new();
+        }
+        let mut list: Vec<RAWINPUTDEVICE> = vec![std::mem::zeroed(); count as usize];
+        let got = GetRegisteredRawInputDevices(list.as_mut_ptr(), &mut count, sz);
+        if got == u32::MAX {
+            return Vec::new();
+        }
+        list.truncate(got as usize);
+        list
+    }
+}
+
+unsafe fn query_raw_device(usage: u16) -> Option<RAWINPUTDEVICE> {
+    unsafe { query_raw_devices() }
+        .into_iter()
+        .find(|d| d.usUsagePage == 0x01 && d.usUsage == usage)
+}
+
+unsafe fn install_raw_sinks(overlay: HWND) {
+    unsafe {
+        for dev in query_raw_devices() {
+            if dev.usUsagePage == 0x01 && (dev.usUsage == 0x02 || dev.usUsage == 0x06) {
+                subclass_raw_sink(dev.hwndTarget, overlay);
+            }
+        }
+        let my_pid = GetCurrentProcessId();
+        let mut child: HWND = std::ptr::null_mut();
+        loop {
+            child = FindWindowExW(HWND_MESSAGE, child, std::ptr::null(), std::ptr::null());
+            if child.is_null() {
+                break;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(child, &mut pid);
+            if pid != my_pid {
+                continue;
+            }
+            let mut cls_buf = [0u16; 128];
+            let n = GetClassNameW(child, cls_buf.as_mut_ptr(), cls_buf.len() as i32) as usize;
+            if n == 0 {
+                continue;
+            }
+            let cls = String::from_utf16_lossy(&cls_buf[..n]).to_ascii_lowercase();
+            if cls.contains("raw")
+                || cls.contains("mouse")
+                || cls.contains("input")
+                || cls.contains("truekey")
+                || cls.contains("vise")
+                || cls.contains("sdl")
+            {
+                subclass_raw_sink(child, overlay);
+            }
+        }
+    }
+}
+
+fn remove_raw_sinks() {
+    let mut restored_any = false;
+    let our = raw_sink_wndproc as *const () as usize as isize;
+    for i in 0..MAX_RAW_SINKS {
+        let h = RAW_SINK_HWND[i].swap(0, Ordering::SeqCst) as HWND;
+        let orig = RAW_SINK_ORIG[i].swap(0, Ordering::SeqCst);
+        if !h.is_null() && orig != 0 {
+            unsafe {
+                if IsWindow(h) != 0 && GetWindowLongPtrW(h, GWLP_WNDPROC) == our {
+                    SetWindowLongPtrW(h, GWLP_WNDPROC, orig as isize);
+                    restored_any = true;
+                }
+            }
+        }
+    }
+    if restored_any {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(120);
+        while IN_RAW_SINK_WNDPROC.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+}
+
+unsafe fn sync_raw_slot(slot: &mut RawCaptureSlot, usage: u16, overlay: HWND, want: bool) {
+    let sz = std::mem::size_of::<RAWINPUTDEVICE>() as u32;
+    unsafe {
+        if want {
+            if overlay.is_null() || IsWindow(overlay) == 0 {
+                return;
+            }
+            let cur = query_raw_device(usage);
+            let already_ours = cur.is_some_and(|d| d.hwndTarget == overlay);
+            if !already_ours {
+                if let Some(d) = cur {
+                    slot.saved = Some(SavedRid { flags: d.dwFlags, target: d.hwndTarget as usize });
+                    subclass_raw_sink(d.hwndTarget, overlay);
+                } else if !slot.active {
+                    slot.saved = None;
+                }
+                // Redirect process-wide Raw Input for this HID usage to our overlay window WITHOUT
+                // RIDEV_NOLEGACY so normal WM_MOUSEMOVE / WM_LBUTTONDOWN / WM_CHAR still reach Tekila,
+                // while background HWND_MESSAGE raw-input threads (e.g. VODKA `vodka-raw-mouse`,
+                // TrueKeys, VISE) receive zero WM_INPUT packets while Modern UI is open.
+                let dev = RAWINPUTDEVICE {
+                    usUsagePage: 0x01,
+                    usUsage: usage,
+                    dwFlags: RIDEV_INPUTSINK,
+                    hwndTarget: overlay,
+                };
+                if RegisterRawInputDevices(&dev, 1, sz) != 0 {
+                    slot.active = true;
+                    slot.owner = overlay as usize;
+                }
+            }
+        } else if slot.active {
+            let saved = slot.saved.take();
+            let owner = slot.owner;
+            slot.active = false;
+            slot.owner = 0;
+            let cur = query_raw_device(usage);
+            if cur.is_none() || cur.is_some_and(|d| d.hwndTarget as usize == owner) {
+                if let Some(s) = saved
+                    && (s.target == 0 || IsWindow(s.target as HWND) != 0)
+                {
+                    let dev = RAWINPUTDEVICE {
+                        usUsagePage: 0x01,
+                        usUsage: usage,
+                        dwFlags: s.flags,
+                        hwndTarget: s.target as HWND,
+                    };
+                    let _ = RegisterRawInputDevices(&dev, 1, sz);
+                } else {
+                    let dev = RAWINPUTDEVICE {
+                        usUsagePage: 0x01,
+                        usUsage: usage,
+                        dwFlags: RIDEV_REMOVE,
+                        hwndTarget: std::ptr::null_mut(),
+                    };
+                    let _ = RegisterRawInputDevices(&dev, 1, sz);
+                }
+            }
+        }
+    }
+}
+
+unsafe fn sync_raw_input_capture(overlay: HWND, want_mouse: bool, want_kbd: bool) {
+    if want_mouse {
+        unsafe { install_raw_sinks(overlay) };
+    }
+    let mut st = RAW_CAPTURE.lock().unwrap_or_else(|p| p.into_inner());
+    unsafe {
+        sync_raw_slot(&mut st.mouse, 0x02, overlay, want_mouse);
+        sync_raw_slot(&mut st.kbd, 0x06, overlay, want_kbd);
+    }
+}
+
+fn release_raw_input_capture() {
+    let mut st = RAW_CAPTURE.lock().unwrap_or_else(|p| p.into_inner());
+    unsafe {
+        sync_raw_slot(&mut st.mouse, 0x02, std::ptr::null_mut(), false);
+        sync_raw_slot(&mut st.kbd, 0x06, std::ptr::null_mut(), false);
+    }
+}
+
 unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
     unsafe {
         let changed = INTERACTIVE.swap(want, Ordering::Relaxed) != want;
@@ -3616,6 +3942,7 @@ unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | if want { SWP_SHOWWINDOW } else { SWP_NOACTIVATE },
             );
             if want {
+                sync_raw_input_capture(h, true, crate::dashboard::is_typing());
                 ClipCursor(std::ptr::null());
                 SetForegroundWindow(h);
                 SetFocus(h);
@@ -3625,6 +3952,7 @@ unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
             } else {
                 crate::dashboard::on_close();
                 arm_close_grace();
+                sync_raw_input_capture(h, false, false);
                 if let Some(gw) = gw.or_else(crate::shot::game_window) {
                     PostMessageW(gw, WM_TEKILA_INPUT_SYNC, 0, 0);
                     if crate::game_focused() {
@@ -3634,7 +3962,9 @@ unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
                 }
             }
         } else if want {
-            // Keep the cursor unclipped and focus on Tekila while Modern UI stays open.
+            // Keep Raw Input diverted (in case a port re-registered it), cursor unclipped,
+            // and focus on Tekila while Modern UI stays open.
+            sync_raw_input_capture(h, true, crate::dashboard::is_typing());
             ClipCursor(std::ptr::null());
             if let Some(gw) = gw
                 && GetForegroundWindow() == gw
@@ -3932,6 +4262,10 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
                 0
             }
+            WM_INPUT => {
+                DefWindowProcW(h, msg, wp, lp);
+                0
+            }
             WM_ACTIVATE => {
                 if (wp & 0xffff) == 0 && INTERACTIVE.load(Ordering::Relaxed) {
                     PostMessageW(h, WM_WAKE, 0, 0);
@@ -3994,6 +4328,8 @@ pub fn remove() {
         let _ = t.join();
     }
     remove_game_wndproc();
+    release_raw_input_capture();
+    remove_raw_sinks();
 }
 
 // --- Bridge helpers for `dashboard.rs` ---
@@ -4377,6 +4713,51 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(&path, &out).unwrap();
             println!("{} written ({} strings): commit it", path.display(), keys.len());
+        }
+    }
+
+    #[test]
+    fn raw_mouse_capture_diverts_and_restores_message_sink() {
+        unsafe {
+            let inst = GetModuleHandleW(std::ptr::null());
+            let msg_cls = wide("Message");
+            let sink = CreateWindowExW(0, msg_cls.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), inst, std::ptr::null());
+            assert!(!sink.is_null(), "failed to create HWND_MESSAGE sink");
+            let overlay = CreateWindowExW(0, msg_cls.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), inst, std::ptr::null());
+            assert!(!overlay.is_null(), "failed to create overlay test window");
+
+            let orig = RAWINPUTDEVICE {
+                usUsagePage: 0x01,
+                usUsage: 0x02,
+                dwFlags: RIDEV_INPUTSINK,
+                hwndTarget: sink,
+            };
+            let sz = std::mem::size_of::<RAWINPUTDEVICE>() as u32;
+            assert_ne!(RegisterRawInputDevices(&orig, 1, sz), 0, "initial mouse raw-input registration failed");
+            assert_eq!(query_raw_device(0x02).map(|d| d.hwndTarget), Some(sink));
+
+            // Divert to Tekila overlay while Modern UI is open
+            sync_raw_input_capture(overlay, true, false);
+            let diverted = query_raw_device(0x02).expect("mouse raw input should remain registered");
+            assert_eq!(diverted.hwndTarget, overlay);
+            assert_eq!(diverted.dwFlags, RIDEV_INPUTSINK);
+
+            // Simulate VODKA re-registering mid-session; next tick must re-divert cleanly
+            assert_ne!(RegisterRawInputDevices(&orig, 1, sz), 0);
+            sync_raw_input_capture(overlay, true, false);
+            assert_eq!(query_raw_device(0x02).map(|d| d.hwndTarget), Some(overlay));
+
+            // Closing Modern UI must restore VODKA's exact HWND_MESSAGE sink and flags
+            sync_raw_input_capture(overlay, false, false);
+            let restored = query_raw_device(0x02).expect("original mouse raw input should be restored");
+            assert_eq!(restored.hwndTarget, sink);
+            assert_eq!(restored.dwFlags, RIDEV_INPUTSINK);
+
+            // Clean up test registration and windows
+            let rem = RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x02, dwFlags: RIDEV_REMOVE, hwndTarget: std::ptr::null_mut() };
+            let _ = RegisterRawInputDevices(&rem, 1, sz);
+            DestroyWindow(overlay);
+            DestroyWindow(sink);
         }
     }
 }
