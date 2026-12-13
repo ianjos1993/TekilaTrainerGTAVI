@@ -19,13 +19,148 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use crate::toggles::{ClusterState, GEAR_NEUTRAL, GEAR_PARK, GEAR_REVERSE};
 
 pub const STYLE_COUNT: usize = 15;
+pub const POS_COUNT: usize = 8;
 
 /// Currently selected speedometer style (`0..STYLE_COUNT`).
-/// Defaults to `1` (Vice City Neon Glass) on first upgrade, or restored from `settings.txt`.
+/// Defaults to `0` (Tekila Classic) or restored from `settings.txt`.
 pub static STYLE: AtomicUsize = AtomicUsize::new(0);
+
+/// Currently selected speedometer screen position (`0..POS_COUNT`).
+/// 0 = Bottom right (default), 1 = Bottom center, 2 = Right of minimap, 3 = Above minimap,
+/// 4 = Right (above SMS/alerts), 5 = Top right, 6 = Top center, 7 = Top left.
+pub static POS: AtomicUsize = AtomicUsize::new(0);
 
 pub fn style_idx() -> usize {
     STYLE.load(Ordering::Relaxed) % STYLE_COUNT
+}
+
+pub fn pos_idx() -> usize {
+    POS.load(Ordering::Relaxed) % POS_COUNT
+}
+
+pub fn pos_label(idx: usize) -> String {
+    let lang = crate::lang::code();
+    let names: [&str; POS_COUNT] = if lang.starts_with("pt") {
+        [
+            "Canto inferior direito",
+            "Centro inferior",
+            "Ao lado do minimapa",
+            "Acima do minimapa",
+            "Direita (acima das msgs)",
+            "Canto superior direito",
+            "Centro superior",
+            "Canto superior esquerdo",
+        ]
+    } else if lang == "ru" {
+        [
+            "Снизу справа",
+            "Снизу по центру",
+            "Рядом с мини-картой",
+            "Над мини-картой",
+            "Справа (выше уведомлений)",
+            "Сверху справа",
+            "Сверху по центру",
+            "Сверху слева",
+        ]
+    } else if lang == "tr" {
+        [
+            "Sağ alt",
+            "Alt orta",
+            "Mini harita yanı",
+            "Mini harita üstü",
+            "Sağ (bildirim üstü)",
+            "Sağ üst",
+            "Üst orta",
+            "Sol üst",
+        ]
+    } else if lang == "zh-CN" {
+        [
+            "右下角",
+            "底部居中",
+            "小地图右侧",
+            "小地图上方",
+            "右侧（消息上方）",
+            "右上角",
+            "顶部居中",
+            "左上角",
+        ]
+    } else {
+        [
+            "Bottom right",
+            "Bottom center",
+            "Right of minimap",
+            "Above minimap",
+            "Right (above alerts)",
+            "Top right",
+            "Top center",
+            "Top left",
+        ]
+    };
+    names[idx % POS_COUNT].to_string()
+}
+
+pub fn step_pos(forward: bool) -> String {
+    let cur = pos_idx();
+    let next = if forward {
+        (cur + 1) % POS_COUNT
+    } else {
+        (cur + POS_COUNT - 1) % POS_COUNT
+    };
+    POS.store(next, Ordering::Relaxed);
+    crate::settings::save();
+    let pt = crate::lang::code().starts_with("pt");
+    let hdr = if pt { "Posição do velocímetro" } else { "Speedometer position" };
+    format!("{hdr}: {}", pos_label(next))
+}
+
+/// Computes the screen `(x, y)` origin for the speedometer gauge, clamped strictly inside the game
+/// client rectangle across 16:9, 16:10, 21:9 ultrawide and 32:9 monitors.
+pub fn gauge_origin(
+    pos: usize,
+    origin_x: i32,
+    origin_y: i32,
+    client_w: i32,
+    client_h: i32,
+    w: i32,
+    h: i32,
+) -> (i32, i32) {
+    let k = (client_h as f32 / 1080.0).clamp(0.5, 3.0);
+    let edge = (14.0 * k).round() as i32;
+    let bot_m = (8.0 * k).round() as i32;
+    let max_x = origin_x + (client_w - w).max(0);
+    let max_y = origin_y + (client_h - h).max(0);
+    let cx = origin_x + (client_w - w) / 2;
+    // GTA VI minimap occupies ~0.31*client_h wide on the bottom-left and ~0.20*client_h tall.
+    // Bottom-right SMS / bank / mission / vehicle popups rise up to ~0.25*client_h from bottom.
+    let beside_map_x = origin_x + (client_h as f32 * 0.325).round() as i32;
+    let above_map_y = origin_y + client_h - h - (client_h as f32 * 0.215).round() as i32;
+    let above_sms_y = origin_y + client_h - h - (client_h as f32 * 0.26).round() as i32;
+
+    let (x, y) = match pos % POS_COUNT {
+        0 => (origin_x + client_w - w - edge, origin_y + client_h - h - bot_m), // Bottom right
+        1 => (cx, origin_y + client_h - h - bot_m),                             // Bottom center
+        2 => (beside_map_x, origin_y + client_h - h - bot_m),                   // Right of minimap
+        3 => (origin_x + edge, above_map_y),                                    // Above minimap
+        4 => (origin_x + client_w - w - edge, above_sms_y),                     // Right (above alerts)
+        5 => (origin_x + client_w - w - edge, origin_y + edge),                 // Top right
+        6 => (cx, origin_y + edge),                                             // Top center
+        _ => (origin_x + edge, origin_y + edge),                                // Top left
+    };
+    (x.clamp(origin_x, max_x), y.clamp(origin_y, max_y))
+}
+
+/// Normalized `(x, y)` dot position in `0.0..=1.0` for the mini-screen indicator in the Modern UI.
+pub fn pos_preview_norm(pos: usize) -> (f32, f32) {
+    match pos % POS_COUNT {
+        0 => (0.86, 0.82), // Bottom right
+        1 => (0.50, 0.82), // Bottom center
+        2 => (0.33, 0.82), // Right of minimap
+        3 => (0.14, 0.56), // Above minimap
+        4 => (0.86, 0.52), // Right (above alerts)
+        5 => (0.86, 0.18), // Top right
+        6 => (0.50, 0.18), // Top center
+        _ => (0.14, 0.18), // Top left
+    }
 }
 
 pub fn style_name(idx: usize, pt: bool) -> &'static str {
@@ -2259,5 +2394,27 @@ mod tests {
         }
         STYLE.store(0, Ordering::Relaxed);
         assert!(render_variant(&inp).is_none());
+    }
+
+    #[test]
+    fn gauge_origins_stay_within_screen_and_avoid_overlays() {
+        for (cw, ch) in [(1920, 1080), (3440, 1440), (1280, 720)] {
+            let (gw, gh) = (360, 210);
+            let mut coords = Vec::new();
+            for pos in 0..POS_COUNT {
+                let (x, y) = gauge_origin(pos, 0, 0, cw, ch, gw, gh);
+                assert!(x >= 0 && x + gw <= cw, "pos {pos} x={x} out of {cw}");
+                assert!(y >= 0 && y + gh <= ch, "pos {pos} y={y} out of {ch}");
+                coords.push((x, y));
+            }
+            // Right-above-alerts (4) must sit well above Bottom-right (0)
+            assert!(coords[4].1 + 100 < coords[0].1);
+            // Above-minimap (3) must sit well above bottom edge
+            assert!(coords[3].1 + gh < ch - 120);
+            // Right-of-minimap (2) must sit clear of the bottom-left radar
+            assert!(coords[2].0 > cw / 10);
+            // Bottom-center (1) and Top-center (6) share horizontal center
+            assert_eq!(coords[1].0, coords[6].0);
+        }
     }
 }

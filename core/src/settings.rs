@@ -11,7 +11,7 @@ static LAST: Mutex<String> = Mutex::new(String::new());
 fn current() -> String {
     let b = |f: &AtomicBool| u8::from(f.load(Ordering::Relaxed));
     format!(
-        "toggles={:x}\npeople={}\ntraffic={}\ngod={}\nammo={}\nstamina={}\nnever_wanted={}\nmenu_corner={}\nmodern_ui={}\ndash_dock={}\nspeedo_init=1\nspeedo_style={}\nfly_speed={}\nguards={}\nbody_physics={}\nbody_physics2={}\nkey_open={:x}\nkey_act={:x}\nvignette={}\nlang={}\nlang_chosen=1\nkey_fp={:x}\npad_first_person={:x}\n",
+        "toggles={:x}\npeople={}\ntraffic={}\ngod={}\nammo={}\nstamina={}\nnever_wanted={}\nmenu_corner={}\nmodern_ui={}\ndash_dock={}\nspeedo_init=1\nspeedo_style={}\nspeedo_pos={}\nfly_speed={}\nguards={}\nbody_physics={}\nbody_physics2={}\nkey_open={:x}\nkey_act={:x}\nvignette={}\nlang={}\nlang_chosen=1\nkey_fp={:x}\npad_first_person={:x}\n",
         crate::toggles::bits(),
         crate::toggles::LEVEL[0].load(Ordering::Relaxed),
         crate::toggles::LEVEL[1].load(Ordering::Relaxed),
@@ -23,6 +23,7 @@ fn current() -> String {
         b(&crate::dashboard::MODERN_UI),
         crate::dashboard::DOCK.load(Ordering::Relaxed),
         crate::speedo::style_idx(),
+        crate::speedo::pos_idx(),
         crate::toggles::FLY_SPEED.load(Ordering::Relaxed),
         crate::people::GUARD_COUNT.load(Ordering::Relaxed),
         crate::jiggle::LEVEL[0].load(Ordering::Relaxed),
@@ -83,6 +84,7 @@ pub fn load(g: &Game) {
     crate::dashboard::MODERN_UI.store(get("modern_ui") != Some("0"), Ordering::Relaxed);
     crate::dashboard::DOCK.store(get("dash_dock").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1) % 3, Ordering::Relaxed);
     crate::speedo::STYLE.store(get("speedo_style").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) % crate::speedo::STYLE_COUNT, Ordering::Relaxed);
+    crate::speedo::POS.store(get("speedo_pos").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) % crate::speedo::POS_COUNT, Ordering::Relaxed);
     crate::toggles::set_vignette(get("vignette").and_then(|v| v.parse().ok()).unwrap_or(usize::from(bits >> crate::toggles::VIGNETTE_BIT & 1 == 1)));
     if let Some(k) = get("guards").and_then(|v| v.parse::<usize>().ok()) {
         crate::people::GUARD_COUNT.store(k % crate::people::GUARD_SIZES.len(), Ordering::Relaxed);

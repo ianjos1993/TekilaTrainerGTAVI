@@ -271,7 +271,7 @@ pub(crate) const SECTIONS: [(&str, &str, &[usize]); 26] = [
     ("My vehicles", "Your own cars: bring, claim, call, copy, remove, tracker, autopilot", &[71, 22, 34, 20, 21, 32, 72]),
     ("Vehicle tuning", "Repair, flip, max out, boost, refuel, fuel, invincible, auto-repair, nitrous", &[30, 36, 33, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
     ("Vehicle looks", "Clean or filthy, random looks, paint, finish, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12]),
-    ("Controls", "Engine, lights, doors, hazard lights, speedometer", &[67, 68, 232, 233, 69, 235, 236, 70, TOGGLE + 31, 203, 237]),
+    ("Controls", "Engine, lights, doors, hazard lights, speedometer", &[67, 68, 232, 233, 69, 235, 236, 70, TOGGLE + 31, 203, 237, 238]),
     ("Playable characters", "Play as Vicki, Mandy, or back to yourself", &[81, 82, 78]),
     ("Clothes", "Take off / put back; outfit next, remove piece, put piece back", &[60, 90, 57, 58, 59]),
     ("Body", "Chest and butt jiggle, muscle, weight, body type, training, apply", &[83, 84, 95, 94, 96, 226, 227, 228, 97]),
@@ -623,6 +623,15 @@ fn row_label(m: &Menu, r: &Row) -> String {
                 },
                 crate::speedo::style_label(crate::speedo::style_idx())
             ),
+            238 => format!(
+                "{}: {}",
+                if crate::lang::code().starts_with("pt") {
+                    "Posição do velocímetro"
+                } else {
+                    "Speedometer position"
+                },
+                crate::speedo::pos_label(crate::speedo::pos_idx())
+            ),
             235 => format!("{}: {}", tr("Left indicator"), if crate::car::IND_LEFT.load(Ordering::Relaxed) { "on" } else { "off" }),
             236 => format!("{}: {}", tr("Right indicator"), if crate::car::IND_RIGHT.load(Ordering::Relaxed) { "on" } else { "off" }),
             216 => tr("Credits").into(),
@@ -785,6 +794,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             return tr("Modern dashboard (Mouse)").into();
         }
         237 => return crate::speedo::step_style(true),
+        238 => return crate::speedo::step_pos(true),
         _ => {}
     }
     let Some((ped, p, f)) = me(g) else { return tr("no player").into() };
@@ -1119,6 +1129,7 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         94..=96 => Some(crate::body::slider(i - 94)),
         226..=228 => Some(crate::body::training_slider(i - 226)),
         237 => at(crate::speedo::style_idx(), crate::speedo::STYLE_COUNT),
+        238 => at(crate::speedo::pos_idx(), crate::speedo::POS_COUNT),
         42 => at(CORNER.load(Ordering::Relaxed), CORNERS.len()),
         98 => Some((Some(crate::lang::slider().0), crate::lang::slider().1)),
         99 => at(crate::hotkey::pad_choice(), crate::hotkey::PAD_CHOICES.len()),
@@ -1145,6 +1156,7 @@ fn slide_back(g: &Game, i: usize) -> String {
         94..=96 => crate::body::step(i - 94, false),
         226..=228 => crate::body::training_adjust(i - 226, -1),
         237 => crate::speedo::step_style(false),
+        238 => crate::speedo::step_pos(false),
         42 => {
             let c = (CORNER.load(Ordering::Relaxed) + CORNERS.len() - 1) % CORNERS.len();
             CORNER.store(c, Ordering::Relaxed);
@@ -1811,6 +1823,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             216 => "Tekila Trainer — based on worldsmith by worldsmithh (GPL-3.0)",
             234 => "Switches to the wide neon mouse dashboard with vehicle and weapon icons",
             237 => "Left / Right cycles fifteen vehicle dashboard styles; saved between runs",
+            238 => "Left / Right moves the speedometer HUD to 8 screen positions; saved between runs",
             226..=228 => "Left / Right adjusts the level; press Apply changes to apply",
             229 => "Refills ammo for the weapons you already own",
             217 => "Mission assault rifle loadout with full ammo",
@@ -4007,9 +4020,19 @@ unsafe fn draw(h: HWND, origin: POINT, client_w: i32, client_h: i32) {
                 let y = origin.y + ((client_h - hh) / 2).max(0);
                 POINT { x, y }
             }
+        } else if gauge.is_some() {
+            let (gx, gy) = crate::speedo::gauge_origin(
+                crate::speedo::pos_idx(),
+                origin.x,
+                origin.y,
+                client_w,
+                client_h,
+                w,
+                hh,
+            );
+            POINT { x: gx, y: gy }
         } else {
             let c = CORNER.load(Ordering::Relaxed) % 4;
-            let c = if gauge.is_some() { 3 } else { c };
             POINT { x: if c & 1 == 1 { origin.x + client_w - w - m } else { origin.x + m }, y: if c & 2 == 2 { origin.y + client_h - hh - m } else { origin.y + m } }
         };
         let size = SIZE { cx: w, cy: hh };
@@ -4545,7 +4568,7 @@ mod tests {
         let found: Vec<usize> = (0..300).filter(|&id| slider(id).is_some()).collect();
         assert_eq!(
             found,
-            vec![12, 31, 41, 42, 43, 46, 52, 55, 56, 64, 66, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228, 237],
+            vec![12, 31, 41, 42, 43, 46, 52, 55, 56, 64, 66, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228, 237, 238],
             "update this test whenever adding/removing a slider so both + and - are verified"
         );
         // Verify pure-state sliders work in both directions via slide_back and forward actions.
@@ -4553,7 +4576,7 @@ mod tests {
             base: 0,
             build: &crate::build::BUILDS[0],
         };
-        for id in [42, 43, 46, 55, 56, 64, 66, 98, 99, 105, 106, 143, 237] {
+        for id in [42, 43, 46, 55, 56, 64, 66, 98, 99, 105, 106, 143, 237, 238] {
             if id == 64 {
                 // Quick pick starts unset (0) and wraps 1..=N once selected.
                 let _ = slide_from_dash(&dummy, id, true);

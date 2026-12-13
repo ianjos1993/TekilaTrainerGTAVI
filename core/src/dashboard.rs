@@ -1578,14 +1578,94 @@ fn paint_vehicles_tab(
             .into(),
             rect: RECT {
                 left: cx + s(13),
-                top: y + s(119),
-                right: cx + s(170),
-                bottom: y + s(140),
+                top: y + s(116),
+                right: cx + s(190),
+                bottom: y + s(134),
             },
             rgb: TEXT_DIM,
             size: 0,
             align: DT_LEFT,
         });
+
+        // Position selector (8 HUD anchors) + mini-screen indicator right inside the preview card
+        let pos = crate::speedo::pos_idx();
+        let py_lbl = y + s(146);
+        texts.push(TextDraw {
+            text: if pt { "Posição na tela" } else { "HUD position" }.into(),
+            rect: RECT {
+                left: cx + s(13),
+                top: py_lbl,
+                right: cx + cw - s(296),
+                bottom: py_lbl + s(18),
+            },
+            rgb: TEXT_MID,
+            size: 0,
+            align: DT_LEFT,
+        });
+        texts.push(TextDraw {
+            text: format!(
+                "{}  ·  {}/{}",
+                crate::speedo::pos_label(pos),
+                pos + 1,
+                crate::speedo::POS_COUNT
+            ),
+            rect: RECT {
+                left: cx + s(13),
+                top: py_lbl + s(19),
+                right: cx + cw - s(296),
+                bottom: py_lbl + s(40),
+            },
+            rgb: CYAN,
+            size: 1,
+            align: DT_LEFT,
+        });
+        let pby = py_lbl + s(48);
+        fill_round_rect(px, bw, bh, minus_x, pby, btn_w, btn_h, s(6), BG_PILL, Some(BORDER_SUBTLE));
+        fill_round_rect(px, bw, bh, plus_x, pby, btn_w, btn_h, s(6), BG_PILL, Some(BORDER_SUBTLE));
+        texts.push(TextDraw {
+            text: "−".into(),
+            rect: RECT { left: minus_x, top: pby, right: minus_x + btn_w, bottom: pby + btn_h },
+            rgb: TEXT_HI,
+            size: 2,
+            align: DT_CENTER,
+        });
+        texts.push(TextDraw {
+            text: "+".into(),
+            rect: RECT { left: plus_x, top: pby, right: plus_x + btn_w, bottom: pby + btn_h },
+            rgb: TEXT_HI,
+            size: 2,
+            align: DT_CENTER,
+        });
+        hits.push(HitBox {
+            x: minus_x,
+            y: pby,
+            w: btn_w,
+            h: btn_h,
+            action: HitAction::Cmd(DashCmd::Slide(238, false)),
+            tooltip: if pt { "Posição anterior" } else { "Previous position" }.into(),
+            overlay_layer: false,
+        });
+        hits.push(HitBox {
+            x: plus_x,
+            y: pby,
+            w: btn_w,
+            h: btn_h,
+            action: HitAction::Cmd(DashCmd::Slide(238, true)),
+            tooltip: if pt { "Próxima posição" } else { "Next position" }.into(),
+            overlay_layer: false,
+        });
+        // Tiny screen diagram beside the position buttons (shows minimap, SMS area & cyan HUD marker)
+        let (mx, my, mw, mh) = (plus_x + btn_w + s(14), pby - s(1), s(58), s(32));
+        fill_round_rect(px, bw, bh, mx, my, mw, mh, s(4), 0x000D_0920, Some(BORDER_SUBTLE));
+        // Minimap silhouette (bottom-left) & SMS/alert silhouette (bottom-right)
+        fill_round_rect(px, bw, bh, mx + s(4), my + mh - s(9), s(11), s(6), s(1), 0x002D_2548, None);
+        fill_round_rect(px, bw, bh, mx + mw - s(15), my + mh - s(9), s(11), s(6), s(1), 0x0028_1F3A, None);
+        let (nx, ny) = crate::speedo::pos_preview_norm(pos);
+        let dot_w = s(10);
+        let dot_h = s(6);
+        let dot_x = mx + s(3) + ((mw - s(6) - dot_w) as f32 * nx).round() as i32;
+        let dot_y = my + s(3) + ((mh - s(6) - dot_h) as f32 * ny).round() as i32;
+        fill_round_rect(px, bw, bh, dot_x, dot_y, dot_w, dot_h, s(2), CYAN, None);
         if let Some((sw, sh, src)) = crate::speedo::render_preview(style, 1080, pt) {
             let max_w = s(280) as f32;
             let max_h = s(232) as f32;
@@ -2184,8 +2264,10 @@ fn paint_generic_section(
         active_items = direct;
     }
 
-    // In Camera & HUD (tab 10), prepend Speedometer + Unit right at the top so it's impossible to miss!
+    // In Camera & HUD (tab 10), prepend Speedometer + Unit + Style + Position right at the top!
     if tab == 10 {
+        active_items.insert(0, 238);
+        active_items.insert(0, 237);
         active_items.insert(0, 203);
         active_items.insert(0, TOGGLE + 31);
     }
