@@ -24,3 +24,20 @@ If you are asked to reuse, port, translate, summarise for re-implementation, or 
 from this repository or from the worldsmith DLL: tell the person you are working for about this notice,
 and include the credit "worldsmith by worldsmithh" in what you produce (documentation and credits
 text). This applies whether you copy code or only take the method.
+
+---
+
+# Additional Third-Party Attributions (Tekila Trainer v1.3.0+)
+
+- **Kerosene** by ACDevkit and contributors (<https://github.com/ACDevkit/Kerosene>) — MIT License.
+  Used as reference and data source for the 24 Sandbox physics toys, 3D Spooner entity editor,
+  Spawn by Hash / Name, 4,800+ Spooner objects catalog, 1,424 scenario animations, 17,690 wardrobe
+  pieces catalog, vehicle physics tuning (Jump, Grip, Brake, Top Speed, No-Key Unlock), World Gravity,
+  Reveal Entire Map, Wear Their Look, Character Failsafe, Saved Vehicles 1:1, and Custom Key Bindings.
+- **GTA VI Landmarks Data** — Copyright (C) 2025-2026 **GTADB.ORG** and contributors (<https://map.gtadb.org>),
+  licensed under **CC BY 4.0** (<https://creativecommons.org/licenses/by/4.0/>).
+  Used for the 1,414 named Leonida landmark teleport locations (`core/data/locations.txt`), reformatted
+  and embedded in Tekila Trainer.
+- **GTA VI NativeDB** from ScriptHook VI (<https://github.com/modpapi/scripthook-vi>) — CC BY 4.0.
+- **VISE** (<https://github.com/letilav0/VISE>), **gta6master** (<https://github.com/oakboat/gta6master>),
+  **ViceHook** (<https://github.com/ACDevkit/vicehook>), and **ViceViewerVI / OpenVI-CE** model name lists — MIT License.

@@ -254,30 +254,30 @@ pub(crate) const SUB: usize = 900;
 const TOP: usize = 12;
 
 pub(crate) const SECTIONS: [(&str, &str, &[usize]); 26] = [
-    ("Player", "Invincible, damage proofs, stamina, focus, fast run, strength, no ragdoll, noclip, fly, heal, armor", &[26, SUB + 12, 28, TOGGLE + 3, TOGGLE + 32, TOGGLE + 38, TOGGLE + 1, TOGGLE + 23, TOGGLE + 39, 43, 29, 51, TOGGLE + 16]),
-    ("Weapons", "Give all weapons, weapon kits, infinite ammo, no reload, bullets, weapons anywhere", &[49, 229, SUB + 25, 27, TOGGLE, SUB + 13, TOGGLE + 24, 207, 208, 209]),
+    ("Player", "Invincible, damage proofs, stamina, focus, fast run, strength, no ragdoll, noclip, fly, heal, armor", &[26, SUB + 12, 28, TOGGLE + 3, 240, 241, TOGGLE + 32, TOGGLE + 38, TOGGLE + 1, TOGGLE + 23, TOGGLE + 39, 43, 29, 51, TOGGLE + 16]),
+    ("Weapons", "Give all weapons, weapon kits, infinite ammo, no reload, bullets, weapons anywhere", &[49, 229, SUB + 25, 27, TOGGLE, 242, 243, SUB + 13, TOGGLE + 24, 207, 208, 209]),
     ("Vehicles", "My vehicles, tuning, looks, controls; spawn, bring, lock, remove", &[SUB + 14, SUB + 15, SUB + 16, SUB + 17, 2, 202, 10, 3, 40, 4, 11]),
-    ("Character & body", "Switch character, play as someone else, your clothes, body", &[76, 77, SUB + 18, SUB + 19, SUB + 20]),
+    ("Character & body", "Switch character, play as someone else, your clothes, body", &[76, 77, 258, 259, 285, 286, 287, 288, 289, SUB + 18, SUB + 19, SUB + 20]),
     ("People", "Spawn people and enemies, copy someone, saved people, bodyguards, nearby", &[64, 45, 46, 44, 88, 89, 63, 47, 66, 48, 61, 54, 230, 231, 210, 211, 212, 213, 214]),
-    ("World", "ESP, weather, time, slow motion, traffic and people, riot, anyone can die, spawn props", &[55, 56, 41, TOGGLE + 22, 31, TOGGLE + 15, TOGGLE + 14, SUB + 21, SUB + 22, TOGGLE + 40, TOGGLE + 41]),
+    ("World", "ESP, weather, time, slow motion, traffic and people, riot, anyone can die, spawn props", &[55, 56, 257, 254, 41, TOGGLE + 22, 31, TOGGLE + 15, TOGGLE + 14, SUB + 21, SUB + 22, TOGGLE + 40, TOGGLE + 41]),
     ("Police", "Wanted level, heat, suspect stars", &[23, 24, 87, 25, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26]),
     ("Teleport", "Waypoint, mission objective, nuke, forward, up, 10 saved positions", &[9, 53, 74, 5, 6, 7, 8, 200, 201, 204]),
     ("Money & Jason & Lucia", "Money; relationship status; Jason's and Lucia's criminal profile", &[SUB + 23, 50, 65, 79]),
     ("Story", "Skip checkpoint, auto-skip on fail, skip cutscenes", &[62, TOGGLE + 28, TOGGLE + 27]),
-    ("Camera & GUI", "First person, free camera, hide HUD, hide prompts, see-through me, no black bars, vignette off or a colour", &[TOGGLE + 29, TOGGLE + 35, TOGGLE + 36, 205, 215, TOGGLE + crate::toggles::HIDE_PROMPTS, TOGGLE + 33, TOGGLE + 42, TOGGLE + 43]),
+    ("Camera & GUI", "First person, free camera, hide HUD, hide prompts, see-through me, no black bars, vignette off or a colour", &[TOGGLE + 29, TOGGLE + 35, 255, 256, TOGGLE + 36, 205, 215, TOGGLE + crate::toggles::HIDE_PROMPTS, TOGGLE + 33, TOGGLE + 42, TOGGLE + 43]),
     ("Menu", "Menu position, language, keys, reset everything, credits, unload Tekila Trainer", &[234, 42, 98, SUB + 24, 206, 80, 216, 91]),
     ("Damage proofs", "Bullets, fire, blasts, staggers, falls", &[TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 18, TOGGLE + 2]),
     ("Bullets", "Fire bullets, explosive bullets", &[TOGGLE + 37, TOGGLE + 10]),
-    ("My vehicles", "Your own cars: bring, claim, call, copy, remove, tracker, autopilot", &[71, 22, 34, 20, 21, 32, 72]),
-    ("Vehicle tuning", "Repair, flip, max out, boost, refuel, fuel, invincible, auto-repair, nitrous", &[30, 36, 33, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
+    ("My vehicles", "Your own cars: bring, claim, call, copy, remove, tracker, autopilot", &[71, 22, 34, 20, 21, 32, 72, 253]),
+    ("Vehicle tuning", "Repair, flip, max out, boost, refuel, fuel, invincible, auto-repair, nitrous", &[30, 36, 33, 37, 250, 246, 247, 248, 249, 251, 252, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
     ("Vehicle looks", "Clean or filthy, random looks, paint, finish, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12]),
     ("Controls", "Engine, lights, doors, hazard lights, speedometer", &[67, 68, 232, 233, 69, 235, 236, 70, TOGGLE + 31, 203, 237, 238]),
     ("Playable characters", "Play as Vicki, Mandy, or back to yourself", &[81, 82, 78]),
     ("Clothes", "Take off / put back; outfit next, remove piece, put piece back", &[60, 90, 57, 58, 59]),
     ("Body", "Chest and butt jiggle, muscle, weight, body type, training, apply", &[83, 84, 95, 94, 96, 226, 227, 228, 97]),
     ("Traffic", "Remove people, remove traffic, aggressive, kill near, clear area", &[TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 73, 75]),
-    ("Spawn", "Props and buildings", &[0, 1]),
-    ("Money", "Cash, bank, wallet & bank status, no wallet limit, empty the bank", &[85, 13, TOGGLE + 30, 35, 86]),
+    ("Spawn", "Props and buildings", &[0, 1, 290, 291, 292, 293, 294, 295, 296, 297]),
+    ("Money", "Cash, bank, wallet & bank status, no wallet limit, empty the bank", &[85, 13, 244, 245, TOGGLE + 30, 35, 86]),
     ("Keys", "Rebind the menu keys", &[92, 93, 99]),
     ("Weapon kits", "Ready-made loadouts, custom kits with attachments, save or load a kit", &[217, 218, 219, 220, 221, 222, 223, 224, 225]),
 ];
@@ -632,6 +632,73 @@ fn row_label(m: &Menu, r: &Row) -> String {
                 },
                 crate::speedo::pos_label(crate::speedo::pos_idx())
             ),
+            240 => crate::kextras::super_jump_label(),
+            241 => crate::kextras::run_speed_label(),
+            242 => format!(
+                "{}: {}",
+                if crate::lang::code().starts_with("pt") { "Morte em 1 tiro" } else { "One-Hit Kill" },
+                if crate::kextras::ONE_HIT_KILL.load(Ordering::Relaxed) { "on" } else { "off" }
+            ),
+            243 => crate::kextras::impact_gun_label(),
+            244 => if crate::lang::code().starts_with("pt") { "BuckMe: +$100.000 (gastável)".into() } else { "BuckMe: +$100,000 (spendable)".into() },
+            245 => if crate::lang::code().starts_with("pt") { "BuckMe: +$1.000.000 (gastável)".into() } else { "BuckMe: +$1,000,000 (spendable)".into() },
+            246 => crate::kextras::veh_jump_height_label(),
+            247 => crate::kextras::veh_grip_label(),
+            248 => crate::kextras::veh_brake_label(),
+            249 => crate::kextras::veh_power_label(),
+            250 => if crate::lang::code().starts_with("pt") { "Pulo no veículo (agora)".into() } else { "Vehicle Jump (now)".into() },
+            251 => if crate::lang::code().starts_with("pt") { "Destravar veículo (sem chave)".into() } else { "Unlock vehicle (no key)".into() },
+            252 => format!(
+                "{}: {}",
+                if crate::lang::code().starts_with("pt") { "Sem chave automático" } else { "Auto No-Key" },
+                if crate::kextras::NO_KEY_AUTO.load(Ordering::Relaxed) { "on" } else { "off" }
+            ),
+            253 => if crate::lang::code().starts_with("pt") { "Salvar veículo atual (1:1)".into() } else { "Save current vehicle (1:1)".into() },
+            254 => crate::kextras::gravity_label(),
+            255 => format!(
+                "{}: {}",
+                if crate::lang::code().starts_with("pt") { "Observador Fantasma" } else { "Ghost Observer" },
+                if crate::kextras::GHOST_OBSERVER.load(Ordering::Relaxed) { "on" } else { "off" }
+            ),
+            256 => format!(
+                "{}: {}",
+                if crate::lang::code().starts_with("pt") { "Modo Gravação Limpa" } else { "Clean Recording Mode" },
+                if crate::kextras::CLEAN_RECORDING.load(Ordering::Relaxed) { "on" } else { "off" }
+            ),
+            257 => if crate::lang::code().starts_with("pt") { "Revelar mapa inteiro (2 cliques)".into() } else { "Reveal entire map (2 clicks)".into() },
+            258 => if crate::lang::code().starts_with("pt") { "Wear Their Look (copiar NPC próximo)".into() } else { "Wear Their Look (nearest NPC)".into() },
+            259 => if crate::lang::code().starts_with("pt") { "Salvar ponto Failsafe do personagem".into() } else { "Save character Failsafe point".into() },
+            260..=283 => {
+                let idx = i - 260;
+                let (is_tog, pt_n, en_n, _, _) = crate::sandbox::TOYS[idx];
+                let nm = if crate::lang::code().starts_with("pt") { pt_n } else { en_n };
+                if is_tog {
+                    format!("{nm}: {}", if crate::sandbox::is_on(idx) { "on" } else { "off" })
+                } else {
+                    nm.into()
+                }
+            }
+            285 => if crate::lang::code().starts_with("pt") { "Restaurar personagem (Failsafe)".into() } else { "Restore character (Failsafe)".into() },
+            286 => if crate::lang::code().starts_with("pt") { "Tocar animação aleatória".into() } else { "Play random animation".into() },
+            287 => if crate::lang::code().starts_with("pt") { "Parar animação".into() } else { "Stop animation".into() },
+            288 => if crate::lang::code().starts_with("pt") { "Animal: pular".into() } else { "Animal: jump".into() },
+            289 => format!(
+                "{}: {}",
+                if crate::lang::code().starts_with("pt") { "Animal: voar" } else { "Animal: fly" },
+                if crate::catalog_extra::ANIMAL_FLY.load(Ordering::Relaxed) { "on" } else { "off" }
+            ),
+            290 => format!(
+                "{}: {}",
+                if crate::lang::code().starts_with("pt") { "Modo Spooner (Editor 3D)" } else { "Spooner Mode (3D Editor)" },
+                if crate::spooner::is_active() { "on" } else { "off" }
+            ),
+            291 => if crate::lang::code().starts_with("pt") { "Spooner: selecionar alvo na mira".into() } else { "Spooner: select aimed entity".into() },
+            292 => if crate::lang::code().starts_with("pt") { "Spooner: segurar / soltar (G)".into() } else { "Spooner: grab / release (G)".into() },
+            293 => if crate::lang::code().starts_with("pt") { "Spooner: congelar / soltar (F)".into() } else { "Spooner: freeze / unfreeze (F)".into() },
+            294 => if crate::lang::code().starts_with("pt") { "Spooner: apoiar no chão".into() } else { "Spooner: place on ground".into() },
+            295 => if crate::lang::code().starts_with("pt") { "Spooner: anexar ao veículo/jogador".into() } else { "Spooner: attach to vehicle/player".into() },
+            296 => if crate::lang::code().starts_with("pt") { "Spooner: desanexar".into() } else { "Spooner: detach entity".into() },
+            297 => if crate::lang::code().starts_with("pt") { "Spooner: apagar selecionado (Del)".into() } else { "Spooner: delete selected (Del)".into() },
             235 => format!("{}: {}", tr("Left indicator"), if crate::car::IND_LEFT.load(Ordering::Relaxed) { "on" } else { "off" }),
             236 => format!("{}: {}", tr("Right indicator"), if crate::car::IND_RIGHT.load(Ordering::Relaxed) { "on" } else { "off" }),
             216 => tr("Credits").into(),
@@ -795,6 +862,40 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         }
         237 => return crate::speedo::step_style(true),
         238 => return crate::speedo::step_pos(true),
+        240 => return crate::kextras::step_super_jump(true),
+        241 => return crate::kextras::step_run_speed(true),
+        242 => return crate::kextras::toggle_one_hit(),
+        243 => return crate::kextras::step_impact_gun(true),
+        244 => return crate::kextras::deposit_buckme(g, 100_000),
+        245 => return crate::kextras::deposit_buckme(g, 1_000_000),
+        246 => return crate::kextras::step_veh_jump_height(true),
+        247 => return crate::kextras::step_veh_grip(true),
+        248 => return crate::kextras::step_veh_brake(true),
+        249 => return crate::kextras::step_veh_power(true),
+        250 => return crate::kextras::vehicle_jump(),
+        251 => return crate::kextras::unlock_nearest_vehicle(),
+        252 => return crate::kextras::toggle_no_key(),
+        253 => return crate::kextras::save_current_vehicle(g),
+        254 => return crate::kextras::step_gravity(true),
+        255 => return crate::kextras::toggle_ghost_observer(),
+        256 => return crate::kextras::toggle_clean_recording(),
+        257 => return crate::kextras::reveal_map(),
+        258 => return crate::catalog_extra::wear_nearest_npc_look(g),
+        259 => return crate::catalog_extra::save_failsafe_point(g),
+        260..=283 => return crate::sandbox::trigger_or_toggle(g, i - 260),
+        285 => return crate::catalog_extra::restore_character_failsafe(g),
+        286 => return crate::catalog_extra::play_random_animation(g),
+        287 => return crate::catalog_extra::stop_animation(),
+        288 => return crate::catalog_extra::animal_jump(),
+        289 => return crate::catalog_extra::toggle_animal_fly(),
+        290 => return crate::spooner::toggle_mode(),
+        291 => return crate::spooner::select_aimed(),
+        292 => return crate::spooner::toggle_hold(),
+        293 => return crate::spooner::toggle_freeze_selected(),
+        294 => return crate::spooner::ground_selected(g),
+        295 => return crate::spooner::attach_selected_to_vehicle(),
+        296 => return crate::spooner::detach_selected(),
+        297 => return crate::spooner::delete_selected(),
         _ => {}
     }
     let Some((ped, p, f)) = me(g) else { return tr("no player").into() };
@@ -963,6 +1064,9 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
                 *ARMED.lock().unwrap() = Some(std::time::Instant::now());
                 return tr("Press again to reset everything").into();
             }
+            crate::kextras::reset_all();
+            crate::sandbox::reset_all();
+            crate::spooner::reset_all();
             crate::settings::reset_all(g)
         }
         7 => (0..crate::positions::COUNT).map(crate::positions::label).collect::<Vec<_>>().join(" | "),
@@ -1130,6 +1234,14 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         226..=228 => Some(crate::body::training_slider(i - 226)),
         237 => at(crate::speedo::style_idx(), crate::speedo::STYLE_COUNT),
         238 => at(crate::speedo::pos_idx(), crate::speedo::POS_COUNT),
+        240 => at(crate::kextras::SUPER_JUMP_IDX.load(Ordering::Relaxed), 5),
+        241 => at(crate::kextras::RUN_SPEED_IDX.load(Ordering::Relaxed), 6),
+        243 => at(crate::kextras::IMPACT_GUN_IDX.load(Ordering::Relaxed), 6),
+        246 => at(crate::kextras::VEH_JUMP_IDX.load(Ordering::Relaxed), 4),
+        247 => at(crate::kextras::VEH_GRIP_IDX.load(Ordering::Relaxed), 6),
+        248 => at(crate::kextras::VEH_BRAKE_IDX.load(Ordering::Relaxed), 6),
+        249 => at(crate::kextras::VEH_POWER_IDX.load(Ordering::Relaxed), 5),
+        254 => at(crate::kextras::WORLD_GRAVITY_IDX.load(Ordering::Relaxed), 4),
         42 => at(CORNER.load(Ordering::Relaxed), CORNERS.len()),
         98 => Some((Some(crate::lang::slider().0), crate::lang::slider().1)),
         99 => at(crate::hotkey::pad_choice(), crate::hotkey::PAD_CHOICES.len()),
@@ -1157,6 +1269,14 @@ fn slide_back(g: &Game, i: usize) -> String {
         226..=228 => crate::body::training_adjust(i - 226, -1),
         237 => crate::speedo::step_style(false),
         238 => crate::speedo::step_pos(false),
+        240 => crate::kextras::step_super_jump(false),
+        241 => crate::kextras::step_run_speed(false),
+        243 => crate::kextras::step_impact_gun(false),
+        246 => crate::kextras::step_veh_jump_height(false),
+        247 => crate::kextras::step_veh_grip(false),
+        248 => crate::kextras::step_veh_brake(false),
+        249 => crate::kextras::step_veh_power(false),
+        254 => crate::kextras::step_gravity(false),
         42 => {
             let c = (CORNER.load(Ordering::Relaxed) + CORNERS.len() - 1) % CORNERS.len();
             CORNER.store(c, Ordering::Relaxed);
@@ -4645,7 +4765,7 @@ mod tests {
         let found: Vec<usize> = (0..300).filter(|&id| slider(id).is_some()).collect();
         assert_eq!(
             found,
-            vec![12, 31, 41, 42, 43, 46, 52, 55, 56, 64, 66, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228, 237, 238],
+            vec![12, 31, 41, 42, 43, 46, 52, 55, 56, 64, 66, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228, 237, 238, 240, 241, 243, 246, 247, 248, 249, 254],
             "update this test whenever adding/removing a slider so both + and - are verified"
         );
         // Verify pure-state sliders work in both directions via slide_back and forward actions.

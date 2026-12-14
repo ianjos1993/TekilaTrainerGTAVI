@@ -17,6 +17,7 @@ pub(crate) fn guard<R: Default>(what: &'static str, f: impl FnOnce() -> R) -> R 
 mod body;
 mod build;
 mod car;
+mod catalog_extra;
 mod character;
 mod dashboard;
 mod esp;
@@ -25,9 +26,12 @@ mod garage;
 mod gamethread;
 mod hotkey;
 mod icons;
+mod kextras;
+mod sandbox;
 mod scriptthread;
 mod settings;
 mod speedo;
+mod spooner;
 mod scriptspawn;
 mod jiggle;
 mod lang;
@@ -103,6 +107,9 @@ pub extern "C" fn ws_stop() {
         let _ = worker.join();
     }
     wallet::restore();
+    kextras::reset_all();
+    sandbox::reset_all();
+    spooner::reset_all();
     toggles::shutdown();
     toggles::vignette_off();
     padmenu::stop();
@@ -130,6 +137,7 @@ fn run() {
     log!("game build {} at {:#x}; F8 = menu, F6 = act on its prompt (dev: F5 = player snapshot, F11 = spawn the selected prop, Ctrl+F11 = remove the last spawn, F12 / Shift+F12 = next / previous prop)", g.build.name, g.base);
     gamethread::install(&g);
     scriptthread::install(&g);
+    sandbox::set_game(g);
     menu::install();
     padmenu::start(&g);
     esp::install(&g);
@@ -157,6 +165,14 @@ fn run() {
             world::traffic_tick(&g);
             world::chaos_tick(&g);
             player::tick(&g);
+            sandbox::drain_worker(&g);
+            kextras::poll_custom_keybinds();
+            if let Some(act_id) = kextras::take_triggered_keybind() {
+                let msg = menu::run_action_from_dash(&g, act_id);
+                if !msg.is_empty() {
+                    menu::set_status(msg);
+                }
+            }
             settings::save();
         });
         let now_fp = guard("first person hotkey", hotkey::down);

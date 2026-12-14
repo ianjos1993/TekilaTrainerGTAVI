@@ -104,6 +104,9 @@ extern "system" fn on_tick() {
                 crate::toggles::tick();
                 crate::padmenu::frame();
                 crate::character::tick();
+                crate::kextras::tick();
+                crate::sandbox::tick();
+                crate::spooner::tick();
             }
             run_affine();
             crate::people::tick();
