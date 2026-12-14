@@ -18,7 +18,9 @@ use windows_sys::Win32::UI::Input::{
     RID_HEADER, RIDEV_INPUTSINK, RIDEV_REMOVE, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
     RegisterRawInputDevices,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, GetKeyboardLayout, ReleaseCapture, SetCapture, SetFocus, ToUnicodeEx,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub(crate) static KEY_OPEN: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0x77);
@@ -67,6 +69,32 @@ enum Key {
 static KEYS: Mutex<std::collections::VecDeque<Key>> = Mutex::new(std::collections::VecDeque::new());
 static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static TYPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LL_SHIFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LL_CTRL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LL_CAPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static EATEN_KEYS: [std::sync::atomic::AtomicBool; 256] = [const { std::sync::atomic::AtomicBool::new(false) }; 256];
+
+const WM_TEKILA_LL_KEY: u32 = WM_APP + 0x55;
+
+fn should_passthrough_ll_key(vk: u16, alt: bool) -> bool {
+    if alt {
+        return true; // Allow Alt+Tab, Alt+F4, Alt+Enter natively
+    }
+    matches!(
+        vk,
+        0x12 | 0xA4 | 0xA5 // Alt / LAlt / RAlt
+        | 0x5B | 0x5C      // LWin / RWin
+        | 0x2C             // PrintScreen
+        | 0x13             // Pause
+        | 0xA6..=0xB7      // Browser / Volume / Media keys
+        | 0x70..=0x87      // F1..F24 (includes F8 menu toggle, F6 prompt, F9/F10 overlays, F12)
+    )
+}
+
+fn reset_ll_modifiers() {
+    LL_SHIFT.store(false, Ordering::Relaxed);
+    LL_CTRL.store(false, Ordering::Relaxed);
+}
 
 pub(crate) fn is_open() -> bool {
     OPEN.load(Ordering::Relaxed)
@@ -107,19 +135,71 @@ unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
 }
 
 unsafe fn keyboard_inner(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 && OPEN.load(Ordering::Relaxed) && crate::game_focused() && !crate::dashboard::MODERN_UI.load(Ordering::Relaxed) {
+    if code == HC_ACTION as i32 {
         let k = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
-        let (vk, down, typing) = (k.vkCode as u16, wp == WM_KEYDOWN as usize || wp == WM_SYSKEYDOWN as usize, TYPING.load(Ordering::Relaxed));
+        let vk = k.vkCode as u16;
+        let down = wp == WM_KEYDOWN as usize || wp == WM_SYSKEYDOWN as usize;
+        let up = wp == WM_KEYUP as usize || wp == WM_SYSKEYUP as usize;
         let alt = k.flags & LLKHF_ALTDOWN != 0;
-        if let Some(m) = key_of(vk, typing).filter(|_| !alt) {
-            if down && let Ok(mut q) = KEYS.try_lock() && q.len() < 32 {
-                q.push_back(m);
+
+        if up {
+            match vk {
+                0x10 | 0xA0 | 0xA1 => LL_SHIFT.store(false, Ordering::Relaxed),
+                0x11 | 0xA2 | 0xA3 => LL_CTRL.store(false, Ordering::Relaxed),
+                _ => {}
             }
-            if down || matches!(m, Key::Move(_)) {
+            // Swallow matching KEYUP for any key whose KEYDOWN we ate — even right after the menu
+            // closed (e.g. Esc) — while letting keys pressed BEFORE the menu opened release cleanly.
+            if (vk as usize) < EATEN_KEYS.len() && EATEN_KEYS[vk as usize].swap(false, Ordering::Relaxed) {
                 return 1;
             }
-        } else if typing && down && !alt && !(0x70..=0x87).contains(&vk) && !matches!(vk, 0x5b | 0x5c) {
-            return 1;
+        }
+
+        if OPEN.load(Ordering::Relaxed) && crate::game_focused() {
+            if should_passthrough_ll_key(vk, alt) {
+                return unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) };
+            }
+            if down {
+                if (vk as usize) < EATEN_KEYS.len() {
+                    EATEN_KEYS[vk as usize].store(true, Ordering::Relaxed);
+                }
+                match vk {
+                    0x10 | 0xA0 | 0xA1 => {
+                        LL_SHIFT.store(true, Ordering::Relaxed);
+                        return 1;
+                    }
+                    0x11 | 0xA2 | 0xA3 => {
+                        LL_CTRL.store(true, Ordering::Relaxed);
+                        return 1;
+                    }
+                    0x14 => {
+                        let prev = LL_CAPS.load(Ordering::Relaxed);
+                        LL_CAPS.store(!prev, Ordering::Relaxed);
+                        return 1;
+                    }
+                    _ => {}
+                }
+                if crate::dashboard::MODERN_UI.load(Ordering::Relaxed) {
+                    let h = HWND_.load(Ordering::Relaxed);
+                    if h != 0 {
+                        let flags = ((k.scanCode as usize & 0xFFFF) << 16)
+                            | usize::from(LL_SHIFT.load(Ordering::Relaxed))
+                            | (usize::from(LL_CTRL.load(Ordering::Relaxed)) << 1)
+                            | (usize::from(LL_CAPS.load(Ordering::Relaxed)) << 2);
+                        unsafe { PostMessageW(h as HWND, WM_TEKILA_LL_KEY, vk as WPARAM, flags as LPARAM) };
+                    }
+                    return 1;
+                } else {
+                    let typing = TYPING.load(Ordering::Relaxed);
+                    if let Some(m) = key_of(vk, typing) {
+                        if let Ok(mut q) = KEYS.try_lock() && q.len() < 32 {
+                            q.push_back(m);
+                        }
+                    }
+                    // Swallow ALL regular gameplay keys while Compact Menu is open too so M/F/E/Space never leak!
+                    return 1;
+                }
+            }
         }
     }
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
@@ -3725,8 +3805,7 @@ unsafe extern "system" fn game_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                         std::mem::size_of::<RAWINPUTHEADER>() as u32,
                     );
                     if ok != u32::MAX
-                        && (hdr.dwType == RIM_TYPEMOUSE
-                            || (hdr.dwType == RIM_TYPEKEYBOARD && crate::dashboard::is_typing()))
+                        && (hdr.dwType == RIM_TYPEMOUSE || hdr.dwType == RIM_TYPEKEYBOARD)
                     {
                         DefWindowProcW(hwnd, msg, wp, lp);
                         return 0;
@@ -3767,11 +3846,9 @@ unsafe extern "system" fn game_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW));
                     return 1;
                 }
-                WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP | WM_CHAR
-                    if crate::dashboard::is_typing() =>
-                {
+                WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP | WM_CHAR => {
                     let vk = wp as u16;
-                    if vk != KEY_OPEN.load(Ordering::Relaxed) && vk != 0x1b {
+                    if msg == WM_CHAR || (!should_passthrough_ll_key(vk, false) && vk != KEY_OPEN.load(Ordering::Relaxed)) {
                         return 0;
                     }
                 }
@@ -3901,8 +3978,7 @@ unsafe extern "system" fn raw_sink_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp:
                         std::mem::size_of::<RAWINPUTHEADER>() as u32,
                     );
                     if ok != u32::MAX
-                        && (hdr.dwType == RIM_TYPEMOUSE
-                            || (hdr.dwType == RIM_TYPEKEYBOARD && crate::dashboard::is_typing()))
+                        && (hdr.dwType == RIM_TYPEMOUSE || hdr.dwType == RIM_TYPEKEYBOARD)
                     {
                         DefWindowProcW(hwnd, msg, wp, lp);
                         return 0;
@@ -4170,7 +4246,9 @@ unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | if want { SWP_SHOWWINDOW } else { SWP_NOACTIVATE },
             );
             if want {
-                sync_raw_input_capture(h, true, crate::dashboard::is_typing());
+                reset_ll_modifiers();
+                LL_CAPS.store((GetKeyState(0x14) & 1) != 0, Ordering::Relaxed);
+                sync_raw_input_capture(h, true, true);
                 ClipCursor(std::ptr::null());
                 SetForegroundWindow(h);
                 SetFocus(h);
@@ -4178,6 +4256,7 @@ unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
                     PostMessageW(gw, WM_TEKILA_INPUT_SYNC, 1, 0);
                 }
             } else {
+                reset_ll_modifiers();
                 crate::dashboard::on_close();
                 arm_close_grace();
                 sync_raw_input_capture(h, false, false);
@@ -4192,7 +4271,7 @@ unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
         } else if want {
             // Keep Raw Input diverted (in case a port re-registered it), cursor unclipped,
             // and focus on Tekila while Modern UI stays open.
-            sync_raw_input_capture(h, true, crate::dashboard::is_typing());
+            sync_raw_input_capture(h, true, true);
             ClipCursor(std::ptr::null());
             if let Some(gw) = gw
                 && GetForegroundWindow() == gw
@@ -4485,6 +4564,45 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             | WM_MOUSEHWHEEL
                 if INTERACTIVE.load(Ordering::Relaxed) =>
             {
+                0
+            }
+            WM_TEKILA_LL_KEY if INTERACTIVE.load(Ordering::Relaxed) => {
+                let vk = wp as u16;
+                let flags = lp as usize;
+                let scan = ((flags >> 16) & 0xFFFF) as u32;
+                let shift = (flags & 1) != 0;
+                let ctrl = (flags & 2) != 0;
+                let caps = (flags & 4) != 0;
+                if crate::dashboard::on_key_down_ex(vk, ctrl) {
+                    PostMessageW(h, WM_WAKE, 0, 0);
+                } else if !ctrl {
+                    let mut ks = [0u8; 256];
+                    if shift {
+                        ks[0x10] = 0x80;
+                        ks[0xA0] = 0x80;
+                    }
+                    if caps {
+                        ks[0x14] = 0x01;
+                    }
+                    let gw_tid = crate::shot::game_window()
+                        .map(|gw| GetWindowThreadProcessId(gw, std::ptr::null_mut()))
+                        .unwrap_or(0);
+                    let hkl = GetKeyboardLayout(gw_tid);
+                    let mut utf16 = [0u16; 8];
+                    let n = ToUnicodeEx(vk as u32, scan, ks.as_ptr(), utf16.as_mut_ptr(), utf16.len() as i32, 0, hkl);
+                    if n > 0 {
+                        let mut any = false;
+                        for res in char::decode_utf16(utf16[..n as usize].iter().copied()) {
+                            if let Ok(ch) = res && !ch.is_control() {
+                                crate::dashboard::on_char(ch);
+                                any = true;
+                            }
+                        }
+                        if any {
+                            PostMessageW(h, WM_WAKE, 0, 0);
+                        }
+                    }
+                }
                 0
             }
             WM_KEYDOWN if INTERACTIVE.load(Ordering::Relaxed) => {
@@ -4997,5 +5115,20 @@ mod tests {
             DestroyWindow(overlay);
             DestroyWindow(sink);
         }
+    }
+
+    #[test]
+    fn ll_keyboard_shield_blocks_gameplay_keys_and_allows_system_hotkeys() {
+        // Gameplay & typing keys MUST be swallowed so GTA VI / TrueKeys / VODKA never see them
+        for vk in [b'M' as u16, b'N' as u16, b'F' as u16, b'W' as u16, b'A' as u16, b'S' as u16, b'D' as u16, 0x20, 0x09, 0x1B, 0x0D, 0x08, 0x10, 0x11, 0x14] {
+            assert!(!should_passthrough_ll_key(vk, false), "vk {vk:#x} must be shielded from game");
+        }
+        // System combos & Function keys (F8 toggle, F6 prompt, Alt+Tab, Alt+F4, Win) MUST pass through
+        assert!(should_passthrough_ll_key(0x77, false)); // F8
+        assert!(should_passthrough_ll_key(0x75, false)); // F6
+        assert!(should_passthrough_ll_key(0x09, true));  // Alt+Tab
+        assert!(should_passthrough_ll_key(0x73, true));  // Alt+F4
+        assert!(should_passthrough_ll_key(0x5B, false)); // LWin
+        assert!(should_passthrough_ll_key(0x12, false)); // Alt
     }
 }

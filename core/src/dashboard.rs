@@ -478,6 +478,11 @@ fn active_input_buf(st: &mut DashState) -> Option<&mut String> {
 }
 
 pub fn on_key_down(vk: u16) -> bool {
+    let ctrl = unsafe { (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x11) as u16 & 0x8000) != 0 };
+    on_key_down_ex(vk, ctrl)
+}
+
+pub fn on_key_down_ex(vk: u16, ctrl: bool) -> bool {
     let mut st = STATE.lock().unwrap();
     match vk {
         0x1B => {
@@ -529,7 +534,6 @@ pub fn on_key_down(vk: u16) -> bool {
         }
         0x56 => {
             // Ctrl+V paste into active input field (especially Hash / Name spawner!)
-            let ctrl = unsafe { (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x11) as u16 & 0x8000) != 0 };
             if ctrl {
                 if st.focus == FocusInput::None && st.tab == TAB_SPOONER && st.sub_tab == 0 {
                     st.focus = FocusInput::HashSpawn;
