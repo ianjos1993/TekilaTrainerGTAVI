@@ -267,7 +267,7 @@ pub(crate) const SECTIONS: [(&str, &str, &[usize]); 26] = [
     ("Camera & GUI", "First person, free camera, hide HUD, hide prompts, see-through me, no black bars, vignette off or a colour", &[TOGGLE + 29, TOGGLE + 35, 255, 256, TOGGLE + 36, 205, 215, TOGGLE + crate::toggles::HIDE_PROMPTS, TOGGLE + 33, TOGGLE + 42, TOGGLE + 43]),
     ("Menu", "Menu position, language, keys, reset everything, credits, unload Tekila Trainer", &[234, 42, 98, SUB + 24, 206, 80, 216, 91]),
     ("Damage proofs", "Bullets, fire, blasts, staggers, falls", &[TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 18, TOGGLE + 2]),
-    ("Bullets", "Fire bullets, explosive bullets", &[TOGGLE + 37, TOGGLE + 10]),
+    ("Bullets", "Fire bullets, explosive bullets", &[242, 243, 298, 299, 300, TOGGLE + 37, TOGGLE + 10, 301, 302]),
     ("My vehicles", "Your own cars: bring, claim, call, copy, remove, tracker, autopilot", &[71, 22, 34, 20, 21, 32, 72, 253]),
     ("Vehicle tuning", "Repair, flip, max out, boost, refuel, fuel, invincible, auto-repair, nitrous", &[30, 36, 33, 37, 250, 246, 247, 248, 249, 251, 252, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
     ("Vehicle looks", "Clean or filthy, random looks, paint, finish, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12]),
@@ -699,6 +699,15 @@ fn row_label(m: &Menu, r: &Row) -> String {
             295 => if crate::lang::code().starts_with("pt") { "Spooner: anexar ao veículo/jogador".into() } else { "Spooner: attach to vehicle/player".into() },
             296 => if crate::lang::code().starts_with("pt") { "Spooner: desanexar".into() } else { "Spooner: detach entity".into() },
             297 => if crate::lang::code().starts_with("pt") { "Spooner: apagar selecionado (Del)".into() } else { "Spooner: delete selected (Del)".into() },
+            298 => crate::kextras::explosion_type_label(),
+            299 => crate::kextras::explosion_size_label(),
+            300 => format!(
+                "{}: {}",
+                if crate::lang::code().starts_with("pt") { "Som da explosão" } else { "Explosion sound" },
+                if crate::kextras::EXPLOSION_SOUND.load(Ordering::Relaxed) { "on" } else { "off" }
+            ),
+            301 => if crate::lang::code().starts_with("pt") { "Soltar arma atual".into() } else { "Drop current weapon".into() },
+            302 => if crate::lang::code().starts_with("pt") { "Remover toda munição".into() } else { "Remove all ammo".into() },
             235 => format!("{}: {}", tr("Left indicator"), if crate::car::IND_LEFT.load(Ordering::Relaxed) { "on" } else { "off" }),
             236 => format!("{}: {}", tr("Right indicator"), if crate::car::IND_RIGHT.load(Ordering::Relaxed) { "on" } else { "off" }),
             216 => tr("Credits").into(),
@@ -896,6 +905,11 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         295 => return crate::spooner::attach_selected_to_vehicle(),
         296 => return crate::spooner::detach_selected(),
         297 => return crate::spooner::delete_selected(),
+        298 => return crate::kextras::step_explosion_type(true),
+        299 => return crate::kextras::step_explosion_size(true),
+        300 => return crate::kextras::toggle_explosion_sound(),
+        301 => return crate::people::drop_current_weapon(),
+        302 => return crate::people::remove_all_ammo(),
         _ => {}
     }
     let Some((ped, p, f)) = me(g) else { return tr("no player").into() };
@@ -1242,6 +1256,8 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         248 => at(crate::kextras::VEH_BRAKE_IDX.load(Ordering::Relaxed), 6),
         249 => at(crate::kextras::VEH_POWER_IDX.load(Ordering::Relaxed), 5),
         254 => at(crate::kextras::WORLD_GRAVITY_IDX.load(Ordering::Relaxed), 4),
+        298 => at(crate::kextras::EXPLOSION_TYPE.load(Ordering::Relaxed), 81),
+        299 => at(crate::kextras::EXPLOSION_SIZE_IDX.load(Ordering::Relaxed), 5),
         42 => at(CORNER.load(Ordering::Relaxed), CORNERS.len()),
         98 => Some((Some(crate::lang::slider().0), crate::lang::slider().1)),
         99 => at(crate::hotkey::pad_choice(), crate::hotkey::PAD_CHOICES.len()),
@@ -1277,6 +1293,8 @@ fn slide_back(g: &Game, i: usize) -> String {
         248 => crate::kextras::step_veh_brake(false),
         249 => crate::kextras::step_veh_power(false),
         254 => crate::kextras::step_gravity(false),
+        298 => crate::kextras::step_explosion_type(false),
+        299 => crate::kextras::step_explosion_size(false),
         42 => {
             let c = (CORNER.load(Ordering::Relaxed) + CORNERS.len() - 1) % CORNERS.len();
             CORNER.store(c, Ordering::Relaxed);
@@ -4762,10 +4780,10 @@ mod tests {
 
     #[test]
     fn every_slider_has_both_plus_and_minus_handlers() {
-        let found: Vec<usize> = (0..300).filter(|&id| slider(id).is_some()).collect();
+        let found: Vec<usize> = (0..320).filter(|&id| slider(id).is_some()).collect();
         assert_eq!(
             found,
-            vec![12, 31, 41, 42, 43, 46, 52, 55, 56, 64, 66, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228, 237, 238, 240, 241, 243, 246, 247, 248, 249, 254],
+            vec![12, 31, 41, 42, 43, 46, 52, 55, 56, 64, 66, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228, 237, 238, 240, 241, 243, 246, 247, 248, 249, 254, 298, 299],
             "update this test whenever adding/removing a slider so both + and - are verified"
         );
         // Verify pure-state sliders work in both directions via slide_back and forward actions.

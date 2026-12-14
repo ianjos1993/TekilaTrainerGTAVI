@@ -143,6 +143,10 @@ pub static ONE_HIT_KILL: AtomicBool = AtomicBool::new(false);
 
 pub static IMPACT_GUN_IDX: AtomicUsize = AtomicUsize::new(0);
 const IMPACT_GUN_COUNT: usize = 6; // 0 Off, 1 Explosive, 2 Incendiary, 3 Teleport, 4 Delete, 5 Force
+pub static EXPLOSION_TYPE: AtomicUsize = AtomicUsize::new(2); // 0..=80
+pub static EXPLOSION_SIZE_IDX: AtomicUsize = AtomicUsize::new(1); // 0.5, 1.0, 2.0, 3.0, 5.0
+const EXPLOSION_SIZES: [f32; 5] = [0.5, 1.0, 2.0, 3.0, 5.0];
+pub static EXPLOSION_SOUND: AtomicBool = AtomicBool::new(true);
 
 pub static VEH_JUMP_IDX: AtomicUsize = AtomicUsize::new(1); // default 5 m
 const VEH_JUMP_HEIGHTS: [f32; 4] = [3.0, 5.0, 7.0, 10.0];
@@ -224,6 +228,41 @@ pub fn toggle_one_hit() -> String {
     format!(
         "{}: {}",
         if is_pt() { "Morte em 1 tiro" } else { "One-Hit Kill" },
+        if on { if is_pt() { "ligado" } else { "on" } } else { if is_pt() { "desligado" } else { "off" } }
+    )
+}
+
+pub fn explosion_type_label() -> String {
+    let t = EXPLOSION_TYPE.load(Ordering::Relaxed) % 81;
+    format!("{}: #{t}", if is_pt() { "Tipo da explosão" } else { "Explosion type" })
+}
+
+pub fn step_explosion_type(fwd: bool) -> String {
+    let cur = EXPLOSION_TYPE.load(Ordering::Relaxed) % 81;
+    let next = if fwd { (cur + 1) % 81 } else { (cur + 80) % 81 };
+    EXPLOSION_TYPE.store(next, Ordering::Relaxed);
+    explosion_type_label()
+}
+
+pub fn explosion_size_label() -> String {
+    let i = EXPLOSION_SIZE_IDX.load(Ordering::Relaxed) % EXPLOSION_SIZES.len();
+    format!("{}: {:.1}x", if is_pt() { "Tamanho da explosão" } else { "Explosion size" }, EXPLOSION_SIZES[i])
+}
+
+pub fn step_explosion_size(fwd: bool) -> String {
+    let n = EXPLOSION_SIZES.len();
+    let cur = EXPLOSION_SIZE_IDX.load(Ordering::Relaxed) % n;
+    let next = if fwd { (cur + 1) % n } else { (cur + n - 1) % n };
+    EXPLOSION_SIZE_IDX.store(next, Ordering::Relaxed);
+    explosion_size_label()
+}
+
+pub fn toggle_explosion_sound() -> String {
+    let on = !EXPLOSION_SOUND.load(Ordering::Relaxed);
+    EXPLOSION_SOUND.store(on, Ordering::Relaxed);
+    format!(
+        "{}: {}",
+        if is_pt() { "Som da explosão" } else { "Explosion sound" },
         if on { if is_pt() { "ligado" } else { "on" } } else { if is_pt() { "desligado" } else { "off" } }
     )
 }
@@ -975,9 +1014,15 @@ pub fn tick() {
                 let mc = entity_coords(ped).unwrap_or([0.0; 3]);
                 let dist_sq = (at[0] - mc[0]).powi(2) + (at[1] - mc[1]).powi(2) + (at[2] - mc[2]).powi(2);
                 match impact {
-                    1 if dist_sq >= 12.0 => {
-                        let va = v3(at);
-                        native(ADD_EXPLOSION, &[va[0], va[1], 2, f(1.2), 1, 0, f(0.8)]);
+                    1 => {
+                        let sz = EXPLOSION_SIZES[EXPLOSION_SIZE_IDX.load(Ordering::Relaxed) % EXPLOSION_SIZES.len()];
+                        let safe_sq = 9.0 * sz.max(1.0);
+                        if dist_sq >= safe_sq {
+                            let va = v3(at);
+                            let et = (EXPLOSION_TYPE.load(Ordering::Relaxed) % 81) as u64;
+                            let snd = u64::from(EXPLOSION_SOUND.load(Ordering::Relaxed));
+                            native(ADD_EXPLOSION, &[va[0], va[1], et, f(sz), snd, 0, f(0.8)]);
+                        }
                     }
                     2 if dist_sq >= 9.0 => {
                         let va = v3(at);
@@ -1110,6 +1155,9 @@ pub fn reset_all() {
     RUN_SPEED_IDX.store(0, Ordering::Relaxed);
     ONE_HIT_KILL.store(false, Ordering::Relaxed);
     IMPACT_GUN_IDX.store(0, Ordering::Relaxed);
+    EXPLOSION_TYPE.store(2, Ordering::Relaxed);
+    EXPLOSION_SIZE_IDX.store(1, Ordering::Relaxed);
+    EXPLOSION_SOUND.store(true, Ordering::Relaxed);
     VEH_GRIP_IDX.store(0, Ordering::Relaxed);
     VEH_BRAKE_IDX.store(0, Ordering::Relaxed);
     VEH_POWER_IDX.store(0, Ordering::Relaxed);

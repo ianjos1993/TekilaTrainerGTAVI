@@ -76,6 +76,14 @@ pub enum DashCmd {
     SpoonerDist(f32),
     SpoonerRot(f32, f32, f32),
     SandboxResetAll,
+    StepLoadoutSlot(usize, bool),
+    EquipBuilderLoadout,
+    SaveBuilderLoadout,
+    SaveCurrentLoadout,
+    LoadBuilderFromBody,
+    ClearBuilderLoadout,
+    ApplySavedLoadout(usize),
+    DeleteSavedLoadout(usize),
 }
 
 #[derive(Clone)]
@@ -701,6 +709,20 @@ pub fn drain_commands(g: &Game) {
             crate::sandbox::reset_all();
             Some(if is_pt() { "Todos os brinquedos Sandbox desligados".into() } else { "All Sandbox toys turned off".into() })
         }
+        DashCmd::StepLoadoutSlot(slot, fwd) => Some(crate::people::step_builder_slot(slot, fwd)),
+        DashCmd::EquipBuilderLoadout => {
+            menu::set_status(tr("working...").into());
+            Some(crate::people::apply_builder_loadout(g))
+        }
+        DashCmd::SaveBuilderLoadout => Some(crate::people::save_builder_loadout()),
+        DashCmd::SaveCurrentLoadout => Some(crate::people::save_current_loadout()),
+        DashCmd::LoadBuilderFromBody => Some(crate::people::load_builder_from_carried()),
+        DashCmd::ClearBuilderLoadout => Some(crate::people::clear_builder()),
+        DashCmd::ApplySavedLoadout(idx) => {
+            menu::set_status(tr("working...").into());
+            Some(crate::people::apply_saved_loadout(g, idx))
+        }
+        DashCmd::DeleteSavedLoadout(idx) => Some(crate::people::delete_saved_loadout(idx)),
     };
     if let Some(m) = msg {
         menu::set_status(m);
@@ -2538,11 +2560,20 @@ fn paint_weapons_tab(
     }
     y += kh + s(10);
 
-    // Row 3: Sub-tabs [Arsenal (N)] [Opções & Balas]
+    // Row 3: Sub-tabs [Arsenal (N)] [Loadouts (6 slots)] [Balas & Opções]
+    let saved_los = crate::people::saved_loadouts_snapshot();
     let sub_labels = if pt {
-        [format!("Arsenal ({})", weapons.len()), "Balas & Opções".into()]
+        [
+            format!("Arsenal ({})", weapons.len()),
+            format!("Loadouts ({})", saved_los.len()),
+            "Balas & Opções".into(),
+        ]
     } else {
-        [format!("Weapons ({})", weapons.len()), "Bullets & Options".into()]
+        [
+            format!("Weapons ({})", weapons.len()),
+            format!("Loadouts ({})", saved_los.len()),
+            "Bullets & Options".into(),
+        ]
     };
     let mut sx = cx;
     let sh = s(28);
@@ -2558,6 +2589,19 @@ fn paint_weapons_tab(
         texts.push(TextDraw { text: lbl.clone(), rect: RECT { left: sx + s(6), top: y, right: sx + sw - s(6), bottom: y + sh }, rgb: if active { 0x00FF_FFFF } else { TEXT_MID }, size: 4, align: DT_CENTER });
         hits.push(HitBox { x: sx, y, w: sw, h: sh, action: HitAction::SubTab(idx), tooltip: String::new(), overlay_layer: false });
         sx += sw + s(8);
+    }
+    // Quick Drop Current Weapon & Remove All Ammo pills on right of Row 3
+    let qaw = s(106);
+    let qax2 = cx + cw - qaw;
+    let qax1 = qax2 - qaw - s(6);
+    for (qx, lbl, act_id, tip) in [
+        (qax1, if pt { "Soltar arma" } else { "Drop gun" }, 301usize, if pt { "Solta a arma atual da mão" } else { "Drops weapon in hand" }),
+        (qax2, if pt { "Zerar mun." } else { "Empty ammo" }, 302usize, if pt { "Remove toda munição" } else { "Removes all ammo" }),
+    ] {
+        let qh = hx >= qx && hx < qx + qaw && hy >= y && hy < y + sh;
+        fill_round_rect(px, bw, bh, qx, y, qaw, sh, s(6), if qh { BG_CARD_HOV } else { BG_PILL }, Some(if qh { CYAN } else { BORDER_SUBTLE }));
+        texts.push(TextDraw { text: lbl.into(), rect: RECT { left: qx + s(4), top: y, right: qx + qaw - s(4), bottom: y + sh }, rgb: if qh { 0x00FF_FFFF } else { TEXT_MID }, size: 4, align: DT_CENTER });
+        hits.push(HitBox { x: qx, y, w: qaw, h: sh, action: HitAction::Cmd(DashCmd::RunAction(act_id)), tooltip: tip.into(), overlay_layer: false });
     }
     y += sh + s(10);
 
@@ -2729,7 +2773,172 @@ fn paint_weapons_tab(
         return (grid_top - cy) + total_rows as i32 * row_step + s(12);
     }
 
-    // Sub-tab 1: Bullets & Options (Section 13 + Weapons Anywhere)
+    // Sub-tab 1: 6-Slot Body Loadout Builder + Carried Summary + Saved Loadouts (Kerosene-style + Auto Suppressor!)
+    if sub_tab == 1 {
+        let list_top = y;
+        let mut cy_cur = list_top - scroll;
+        let t_start = texts.len();
+
+        // Card 1: Currently carried on body (live summary)
+        let (in_hand, [longs, hands, melee, throw]) = crate::people::carried_body_summary(pt);
+        let sum_h = s(98);
+        if cy_cur + sum_h > list_top && cy_cur < clip_bot {
+            fill_round_rect_clip(px, bw, bh, list_top, clip_bot, cx, cy_cur, cw, sum_h, s(8), BG_CARD, Some(CYAN));
+            texts.push(TextDraw {
+                text: if pt { format!("Carregando no corpo  ·  Na mão: {in_hand}") } else { format!("Carried on body  ·  In hand: {in_hand}") },
+                rect: RECT { left: cx + s(12), top: cy_cur + s(6), right: cx + cw - s(12), bottom: cy_cur + s(26) },
+                rgb: CYAN,
+                size: 2,
+                align: DT_LEFT,
+            });
+            let half = (cw - s(32)) / 2;
+            let rows_info = [
+                (if pt { format!("Longas (2): {longs}") } else { format!("Long guns (2): {longs}") }, cx + s(12), cy_cur + s(30), half),
+                (if pt { format!("Pistolas (2): {hands}") } else { format!("Handguns (2): {hands}") }, cx + s(20) + half, cy_cur + s(30), half),
+                (if pt { format!("Corpo a corpo: {melee}") } else { format!("Melee (1): {melee}") }, cx + s(12), cy_cur + s(58), half),
+                (if pt { format!("Arremessável: {throw}") } else { format!("Throwable (1): {throw}") }, cx + s(20) + half, cy_cur + s(58), half),
+            ];
+            for (txt, rx, ry, rw) in rows_info {
+                texts.push(TextDraw {
+                    text: txt,
+                    rect: RECT { left: rx, top: ry, right: rx + rw, bottom: ry + s(22) },
+                    rgb: TEXT_HI,
+                    size: 0,
+                    align: DT_LEFT,
+                });
+            }
+        }
+        cy_cur += sum_h + s(10);
+
+        // Card 2: 6-Slot Builder rows (2 columns x 3 rows = 6 slots!)
+        let slot_names: [&str; 6] = if pt {
+            ["Arma Longa 1", "Arma Longa 2", "Pistola 1", "Pistola 2", "Corpo a Corpo", "Arremessável"]
+        } else {
+            ["Long Gun 1", "Long Gun 2", "Handgun 1", "Handgun 2", "Melee", "Throwable"]
+        };
+        let sgap = s(8);
+        let col_w = (cw - sgap) / 2;
+        let slot_h = s(44);
+        let slot_step = slot_h + s(6);
+        for slot in 0..6 {
+            let row = slot as i32 / 2;
+            let col = slot as i32 % 2;
+            let ry = cy_cur + row * slot_step;
+            if ry + slot_h <= list_top || ry >= clip_bot {
+                continue;
+            }
+            let rx = cx + col * (col_w + sgap);
+            let vis_y0 = ry.max(list_top);
+            let vis_y1 = (ry + slot_h).min(clip_bot);
+            fill_round_rect_clip(px, bw, bh, list_top, clip_bot, rx, ry, col_w, slot_h, s(7), BG_CARD, Some(BORDER_SUBTLE));
+            let btn_w = s(28);
+            let btn_h = s(26);
+            let by = ry + (slot_h - btn_h) / 2;
+            let bx_plus = rx + col_w - s(8) - btn_w;
+            let bx_minus = bx_plus - s(134) - btn_w;
+            let hm = hx >= bx_minus && hx < bx_minus + btn_w && hy >= vis_y0 && hy < vis_y1;
+            let hp = hx >= bx_plus && hx < bx_plus + btn_w && hy >= vis_y0 && hy < vis_y1;
+            fill_round_rect_clip(px, bw, bh, list_top, clip_bot, bx_minus, by, btn_w, btn_h, s(5), if hm { MAGENTA } else { BG_PILL }, Some(if hm { MAGENTA } else { BORDER_SUBTLE }));
+            fill_round_rect_clip(px, bw, bh, list_top, clip_bot, bx_plus, by, btn_w, btn_h, s(5), if hp { CYAN } else { BG_PILL }, Some(if hp { CYAN } else { BORDER_SUBTLE }));
+            texts.push(TextDraw { text: slot_names[slot].into(), rect: RECT { left: rx + s(10), top: ry, right: bx_minus - s(6), bottom: ry + slot_h }, rgb: TEXT_HI, size: 0, align: DT_LEFT });
+            texts.push(TextDraw { text: "−".into(), rect: RECT { left: bx_minus, top: by, right: bx_minus + btn_w, bottom: by + btn_h }, rgb: TEXT_HI, size: 2, align: DT_CENTER });
+            texts.push(TextDraw { text: "+".into(), rect: RECT { left: bx_plus, top: by, right: bx_plus + btn_w, bottom: by + btn_h }, rgb: if hp { BG_MAIN } else { TEXT_HI }, size: 2, align: DT_CENTER });
+            let val_s = crate::people::builder_slot_value(slot, pt);
+            texts.push(TextDraw {
+                text: val_s,
+                rect: RECT { left: bx_minus + btn_w + s(4), top: ry, right: bx_plus - s(4), bottom: ry + slot_h },
+                rgb: CYAN,
+                size: 0,
+                align: DT_CENTER,
+            });
+            hits.push(HitBox { x: bx_minus, y: vis_y0, w: btn_w, h: (vis_y1 - vis_y0).max(0), action: HitAction::Cmd(DashCmd::StepLoadoutSlot(slot, false)), tooltip: String::new(), overlay_layer: false });
+            hits.push(HitBox { x: bx_plus, y: vis_y0, w: btn_w, h: (vis_y1 - vis_y0).max(0), action: HitAction::Cmd(DashCmd::StepLoadoutSlot(slot, true)), tooltip: String::new(), overlay_layer: false });
+        }
+        cy_cur += 3 * slot_step + s(6);
+
+        // Action strip for Builder: [Equipar Loadout] [Salvar Builder] [Salvar atual] [Ler corpo] [Limpar]
+        let abh = s(32);
+        if cy_cur + abh > list_top && cy_cur < clip_bot {
+            let vis_y0 = cy_cur.max(list_top);
+            let vis_y1 = (cy_cur + abh).min(clip_bot);
+            let btns: [(&str, DashCmd, bool); 5] = [
+                (if pt { "Equipar Loadout" } else { "Equip Loadout" }, DashCmd::EquipBuilderLoadout, true),
+                (if pt { "Salvar Builder" } else { "Save Builder" }, DashCmd::SaveBuilderLoadout, false),
+                (if pt { "Salvar atual" } else { "Save Carried" }, DashCmd::SaveCurrentLoadout, false),
+                (if pt { "Ler do corpo" } else { "From Body" }, DashCmd::LoadBuilderFromBody, false),
+                (if pt { "Limpar" } else { "Clear" }, DashCmd::ClearBuilderLoadout, false),
+            ];
+            let bgap = s(6);
+            let bw5 = (cw - bgap * 4) / 5;
+            for (i, (lbl, cmd, primary)) in btns.into_iter().enumerate() {
+                let bx = cx + i as i32 * (bw5 + bgap);
+                let hov = hx >= bx && hx < bx + bw5 && hy >= vis_y0 && hy < vis_y1;
+                if primary {
+                    fill_round_grad(px, bw, bh, bx, cy_cur, bw5, abh, s(6), if hov { CORAL } else { MAGENTA }, if hov { MAGENTA } else { CORAL });
+                } else {
+                    fill_round_rect_clip(px, bw, bh, list_top, clip_bot, bx, cy_cur, bw5, abh, s(6), if hov { BG_CARD_HOV } else { BG_PILL }, Some(if hov { CYAN } else { BORDER_SUBTLE }));
+                }
+                texts.push(TextDraw { text: lbl.into(), rect: RECT { left: bx + s(3), top: cy_cur, right: bx + bw5 - s(3), bottom: cy_cur + abh }, rgb: if primary || hov { 0x00FF_FFFF } else { TEXT_HI }, size: 4, align: DT_CENTER });
+                hits.push(HitBox { x: bx, y: vis_y0, w: bw5, h: (vis_y1 - vis_y0).max(0), action: HitAction::Cmd(cmd), tooltip: lbl.into(), overlay_layer: false });
+            }
+        }
+        cy_cur += abh + s(12);
+
+        // Saved Loadouts list (tekila-loadouts.ini)
+        if cy_cur + s(20) > list_top && cy_cur < clip_bot {
+            texts.push(TextDraw {
+                text: if pt { format!("LOADOUTS SALVOS ({}) · tekila-loadouts.ini", saved_los.len()) } else { format!("SAVED LOADOUTS ({}) · tekila-loadouts.ini", saved_los.len()) },
+                rect: RECT { left: cx, top: cy_cur, right: cx + cw, bottom: cy_cur + s(20) },
+                rgb: CYAN,
+                size: 4,
+                align: DT_LEFT,
+            });
+        }
+        cy_cur += s(24);
+        if saved_los.is_empty() {
+            if cy_cur + s(28) > list_top && cy_cur < clip_bot {
+                texts.push(TextDraw {
+                    text: if pt { "Nenhum loadout salvo. Monte acima ou clique em 'Salvar atual'!" } else { "No saved loadouts yet. Build one above or click 'Save Carried'!" }.into(),
+                    rect: RECT { left: cx, top: cy_cur, right: cx + cw, bottom: cy_cur + s(26) },
+                    rgb: TEXT_DIM,
+                    size: 0,
+                    align: DT_LEFT,
+                });
+            }
+            cy_cur += s(30);
+        } else {
+            let row_h = s(46);
+            let step = row_h + s(6);
+            for (idx, lo) in saved_los.iter().enumerate() {
+                if cy_cur + row_h > list_top && cy_cur < clip_bot {
+                    let vis_y0 = cy_cur.max(list_top);
+                    let vis_y1 = (cy_cur + row_h).min(clip_bot);
+                    let del_w = s(34);
+                    let eq_w = s(96);
+                    let del_x = cx + cw - del_w - s(8);
+                    let eq_x = del_x - eq_w - s(8);
+                    let hov = hx >= cx && hx < cx + cw && hy >= vis_y0 && hy < vis_y1;
+                    fill_round_rect_clip(px, bw, bh, list_top, clip_bot, cx, cy_cur, cw, row_h, s(7), if hov { BG_CARD_HOV } else { BG_CARD }, Some(if hov { MAGENTA } else { BORDER_SUBTLE }));
+                    texts.push(TextDraw { text: lo.name.clone(), rect: RECT { left: cx + s(12), top: cy_cur + s(4), right: eq_x - s(8), bottom: cy_cur + s(24) }, rgb: TEXT_HI, size: 2, align: DT_LEFT });
+                    texts.push(TextDraw { text: crate::people::saved_loadout_summary(lo, pt), rect: RECT { left: cx + s(12), top: cy_cur + s(24), right: eq_x - s(8), bottom: cy_cur + row_h - s(4) }, rgb: TEXT_MID, size: 0, align: DT_LEFT });
+                    let by = cy_cur + (row_h - s(28)) / 2;
+                    let eq_hov = hx >= eq_x && hx < eq_x + eq_w && hy >= vis_y0 && hy < vis_y1;
+                    fill_round_rect_clip(px, bw, bh, list_top, clip_bot, eq_x, by, eq_w, s(28), s(6), if eq_hov { 0x002B_1D59 } else { BG_PILL }, Some(if eq_hov { CYAN } else { BORDER_SUBTLE }));
+                    texts.push(TextDraw { text: if pt { "Equipar" } else { "Equip" }.into(), rect: RECT { left: eq_x, top: by, right: eq_x + eq_w, bottom: by + s(28) }, rgb: if eq_hov { 0x00FF_FFFF } else { CYAN }, size: 4, align: DT_CENTER });
+                    hits.push(HitBox { x: eq_x, y: vis_y0, w: eq_w, h: (vis_y1 - vis_y0).max(0), action: HitAction::Cmd(DashCmd::ApplySavedLoadout(idx)), tooltip: lo.name.clone(), overlay_layer: false });
+                    let del_hov = hx >= del_x && hx < del_x + del_w && hy >= vis_y0 && hy < vis_y1;
+                    fill_round_rect_clip(px, bw, bh, list_top, clip_bot, del_x, by, del_w, s(28), s(6), if del_hov { 0x0066_1836 } else { BG_PILL }, Some(if del_hov { MAGENTA } else { BORDER_SUBTLE }));
+                    texts.push(TextDraw { text: "✕".into(), rect: RECT { left: del_x, top: by, right: del_x + del_w, bottom: by + s(28) }, rgb: TEXT_HI, size: 4, align: DT_CENTER });
+                    hits.push(HitBox { x: del_x, y: vis_y0, w: del_w, h: (vis_y1 - vis_y0).max(0), action: HitAction::Cmd(DashCmd::DeleteSavedLoadout(idx)), tooltip: if pt { "Apagar loadout".into() } else { "Delete loadout".into() }, overlay_layer: false });
+                }
+                cy_cur += step;
+            }
+        }
+        *scroll_clip = Some((t_start, texts.len(), list_top, clip_bot));
+        return (cy_cur + scroll - cy) + s(12);
+    }
+
+    // Sub-tab 2: Bullets & Options (Section 13 + Weapons Anywhere)
     let mut items = collect_section_items(13);
     items.push(TOGGLE + 24);
     let list_top = y;
@@ -3894,6 +4103,9 @@ mod tests {
             (TAB_SANDBOX, 0usize),
             (TAB_SPOONER, 0),
             (TAB_SPOONER, 1),
+            (1, 0), // Weapons -> Arsenal (117)
+            (1, 1), // Weapons -> Loadouts (6 slots)
+            (1, 2), // Weapons -> Bullets & Options
             (2, 3), // Vehicles -> Saved 1:1
             (7, 1), // Teleport -> 1,414 Landmarks
             (3, 4), // Character -> 1,424 Animations

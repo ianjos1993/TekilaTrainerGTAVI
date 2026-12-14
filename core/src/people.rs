@@ -32,8 +32,14 @@ const GET_PED_AMMO_TYPE_FROM_WEAPON: u64 = 0xCD94_608B_8015_2C74;
 const GET_MAX_AMMO: u64 = 0x85DF_36CC_23E9_EDD3;
 const GET_BEST_PED_WEAPON: u64 = 0x7477_751D_7B7C_1671;
 const SET_CURRENT_PED_WEAPON: u64 = 0xAB68_83F3_5209_6D4D;
+const GET_CURRENT_PED_WEAPON: u64 = 0x465F_E2AB_C578_1BB4;
 const SET_PED_AMMO_BY_TYPE: u64 = 0xEE18_9281_A02E_1E0F;
 const IS_WEAPON_VALID: u64 = 0xA30C_CB4C_6C83_8EE9;
+const GET_WEAPONTYPE_GROUP: u64 = 0xAE66_00DA_1235_EB35;
+const MAKE_PED_DROP_WEAPON: u64 = 0x1AFD_2C98_310B_39A2;
+const REMOVE_ALL_PED_AMMO: u64 = 0x1434_4DEB_E47C_3F21;
+const REFILL_AMMO_IN_CURRENT_PED_WEAPON: u64 = 0x543F_AA0B_F5D5_4848;
+const REMOVE_PED_WEAPONS_OF_TYPE: u64 = 0xEA2B_B989_24C1_1E6C;
 
 const SOLDIER: (u64, &str) = (0x3fdc_a8bf_d9f8_00ae, "soldier");
 static MODEL: Mutex<(u64, String)> = Mutex::new((0, String::new()));
@@ -683,12 +689,13 @@ pub fn equip(w: u32) -> Option<()> {
 pub static AUTO_SUPPRESSOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 pub static EQUIP_IN_HAND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-// All 56 confirmed GTA VI 1.0.2.1 `weaponspec_*_default` inventory weapon hashes
-// (cross-referenced with NotHGM/gta6-hash-database community hash table).
+// All 117 GTA VI 1.0.2.1 weapons & tools (56 core firearms/items + full Kerosene weapon table),
+// dynamically filtered by IS_WEAPON_VALID when attached to the running game.
 // Tuple: (hash, English name, Brazilian Portuguese name).
-pub const CONFIRMED_WEAPONS: [(u32, &str, &str); 56] = [
+pub const CONFIRMED_WEAPONS: [(u32, &str, &str); 117] = [
     // Assault / Tactical Rifles
     (0x5DD5_E66D, "Kozlov KZ-59 (Assault Rifle)", "Kozlov KZ-59 (Fuzil de Assalto)"),
+    (0x01B4_2DD9, "Kozlov Hind (Assault Rifle)", "Kozlov Hind (Fuzil de Assalto)"),
     (0xD20C_3144, "AdB FRA (Battle Rifle)", "AdB FRA (Fuzil de Batalha)"),
     (0x1CDD_313E, "Hillinger Heathen (Bullpup Rifle)", "Hillinger Heathen (Fuzil Bullpup)"),
     (0x298D_4E30, "Duke 556 (Carbine Rifle)", "Duke 556 (Carabina)"),
@@ -696,11 +703,13 @@ pub const CONFIRMED_WEAPONS: [(u32, &str, &str); 56] = [
     (0xE685_E32F, "Hawk & Little Mediator (Carbine)", "Hawk & Little Mediator (Carabina Tática)"),
     (0x7708_0F3E, "Wortham W-14 (Hunting Rifle)", "Wortham W-14 (Rifle de Caça)"),
     (0xACBF_3E81, "Hillinger M306 (Marksman Rifle)", "Hillinger M306 (Rifle de Precisão)"),
+    (0xCF33_9C0D, "Hillinger M306 TMR (Marksman Rifle)", "Hillinger M306 TMR (Rifle Tático)"),
     (0x5694_B416, "Wortham W-22 (Sporting Rifle)", "Wortham W-22 (Rifle Esportivo)"),
     // SMGs
     (0x78F7_8BAD, "AdB PD-90 (Assault SMG)", "AdB PD-90 (Submetralhadora de Assalto)"),
     (0x42A2_194A, "Schlamm DW-9 (Combat PDW)", "Schlamm DW-9 (SMG PDW de Combate)"),
     (0x9B87_7501, "Vom Feuer VF5 (Compact SMG)", "Vom Feuer VF5 (Submetralhadora Compacta)"),
+    (0xEDDA_1BF8, "Vom Feuer VF5C (Compact SMG)", "Vom Feuer VF5C (SMG Compacta)"),
     (0x5EA6_E528, "BZI Vatra (Heavy SMG)", "BZI Vatra (Submetralhadora Pesada)"),
     (0x817F_229B, "Zhang Wu Type 9 (Machine Pistol)", "Zhang Wu Type 9 (Pistola Metralhadora)"),
     (0x241C_85A2, "Wortham W-10 (Micro SMG)", "Wortham W-10 (Micro SMG)"),
@@ -709,22 +718,30 @@ pub const CONFIRMED_WEAPONS: [(u32, &str, &str); 56] = [
     (0x8A47_693C, "Goodwin Comshot 12 (Shotgun)", "Goodwin Comshot 12 (Escopeta)"),
     (0x6231_5124, "Kozlov KVGA-12 (Auto Shotgun)", "Kozlov KVGA-12 (Escopeta Automática)"),
     (0xA4C5_1AAE, "Girardi Super400 (Combat Shotgun)", "Girardi Super400 (Escopeta de Combate)"),
+    (0x218C_BD7D, "Girardi Verro (Shotgun)", "Girardi Verro (Escopeta)"),
     (0x6EE1_85AC, "Mason & Keen Longshot (Double Shotgun)", "Mason & Keen Longshot (Escopeta Cano Duplo)"),
+    (0xDD26_FA33, "Mason & Keen Shortstraw (Shotgun)", "Mason & Keen Shortstraw (Escopeta Curta)"),
     (0xF238_661C, "Fortune & Son Moreland 850 (Pump Shotgun)", "Fortune & Son Moreland 850 (Escopeta Pump)"),
+    (0x73C0_E6BD, "Fortune & Son Gorse 425 (Shotgun)", "Fortune & Son Gorse 425 (Escopeta)"),
     (0x3A7F_4DE1, "Shrewsbury Drifter (Sawed-Off Shotgun)", "Shrewsbury Drifter (Escopeta Cano Serrado)"),
+    (0xF6A4_9C8C, "Shrewsbury Hobo (Shotgun)", "Shrewsbury Hobo (Escopeta)"),
     (0x2E40_179C, "Girardi AZ1200 (Semi-Auto Shotgun)", "Girardi AZ1200 (Escopeta Semiautomática)"),
     // Snipers
     (0x13A8_DC79, "Fortune & Son Laird 350 (Sniper)", "Fortune & Son Laird 350 (Sniper)"),
     (0xF6F0_83A9, "Fairview FF-50 (Heavy Sniper)", "Fairview FF-50 (Sniper Pesada)"),
     (0x3DB0_3763, "Shrewsbury SM-69 (Hunter Sniper)", "Shrewsbury SM-69 (Sniper de Caça)"),
+    (0xC4E9_D4ED, "Shrewsbury SMS-01 (Sniper)", "Shrewsbury SMS-01 (Sniper)"),
     (0x2F82_4957, "Fairview FF-SR (Service Sniper)", "Fairview FF-SR (Sniper Militar)"),
     // Pistols
     (0xA0F6_D6A7, "Scorpio Nipper .38 (Pistol)", "Scorpio Nipper .38 (Pistola)"),
     (0x29EB_8AE0, "Fairview Kalinga .50 (Pistol)", "Fairview Kalinga .50 (Pistola .50)"),
     (0x362C_337E, "Girardi ES9 (Military Pistol)", "Girardi ES9 (Pistola Militar)"),
+    (0xB46F_4EFE, "Girardi ES18 (Pistol)", "Girardi ES18 (Pistola)"),
     (0x5875_B5DC, "Klose K17 (Polymer Pistol)", "Klose K17 (Pistola de Polímero)"),
+    (0x58A6_DAA2, "Klose K17 MCD (Pistol)", "Klose K17 MCD (Pistola)"),
     (0x6370_1876, "Duke 1922 (Service Pistol)", "Duke 1922 (Pistola de Serviço)"),
     (0x9FCA_D864, "Schlamm DRX (Tactical Pistol)", "Schlamm DRX (Pistola Tática)"),
+    (0xCECD_88AB, "Arras Flasher (Flare Pistol)", "Arras Flasher (Pistola Sinalizadora)"),
     (0xF591_E1D5, "Coil Shocker (Stun Gun)", "Coil Shocker (Arma de Choque / Taser)"),
     // Revolvers
     (0xB094_2FB7, "Hawk & Little .38 (Revolver)", "Hawk & Little .38 (Revólver)"),
@@ -739,19 +756,69 @@ pub const CONFIRMED_WEAPONS: [(u32, &str, &str); 56] = [
     (0x7115_D13A, "Deever Tech GLR40 (Grenade Launcher)", "Deever Tech GLR40 (Lança-Granadas)"),
     (0x1FEF_3CBD, "Hauners H-AT (RPG Launcher)", "Hauners H-AT (Lança-Foguetes RPG)"),
     (0x9C77_67FE, "Arras Bullhead (Speargun Launcher)", "Arras Bullhead (Lança-Arpão)"),
-    // Melee & Tools
-    (0x29E4_8687, "Baseball Bat", "Taco de Beisebol"),
+    // Melee & Tools (47)
+    (0x4969_611C, "Combat Knife (Melee)", "Faca de Combate (Corpo a Corpo)"),
+    (0x6B99_2EEE, "Hunting Knife (Melee)", "Faca de Caça (Corpo a Corpo)"),
+    (0x8D61_85FC, "Bushcraft Knife (Melee)", "Faca Bushcraft (Corpo a Corpo)"),
+    (0x98E7_9C22, "Chef's Knife (Melee)", "Faca de Chef (Corpo a Corpo)"),
+    (0xD5B2_8DE0, "Cleaver (Melee)", "Cutelo (Corpo a Corpo)"),
+    (0xEC26_DA4A, "Diving Knife (Melee)", "Faca de Mergulho (Corpo a Corpo)"),
+    (0xBB98_E9A9, "EDC Knife (Melee)", "Faca EDC (Corpo a Corpo)"),
+    (0x1F1A_340C, "Fillet Knife (Melee)", "Faca de Filé (Corpo a Corpo)"),
+    (0xA17B_7528, "Survival Knife (Melee)", "Faca de Sobrevivência (Corpo a Corpo)"),
+    (0x3DEF_9F33, "Switchblade (Melee)", "Canivete Automático (Corpo a Corpo)"),
+    (0x8A54_5EC9, "Vegetable Knife (Melee)", "Faca de Legumes (Corpo a Corpo)"),
+    (0xED6E_6008, "Machete (Melee)", "Facão Machete (Corpo a Corpo)"),
+    (0x29E4_8687, "Baseball Bat (Melee)", "Taco de Beisebol (Corpo a Corpo)"),
+    (0x185A_E7B8, "Baseball Bat #2 (Melee)", "Taco de Beisebol #2 (Corpo a Corpo)"),
+    (0xA856_495A, "Aluminum Bat (Melee)", "Taco de Alumínio (Corpo a Corpo)"),
     (0x3043_58ED, "Baton (Melee)", "Cassetete (Corpo a Corpo)"),
-    (0x6B99_2EEE, "Hunting Knife", "Faca de Caça"),
-    (0xE957_8D10, "Brass Knuckles", "Soco Inglês"),
-    (0x25DC_BACC, "Pool Cue", "Taco de Sinuca"),
+    (0xE957_8D10, "Brass Knuckles (Melee)", "Soco Inglês (Corpo a Corpo)"),
+    (0x25DC_BACC, "Pool Cue (Melee)", "Taco de Sinuca (Corpo a Corpo)"),
+    (0x027D_F103, "Sledgehammer (Melee)", "Marreta (Corpo a Corpo)"),
+    (0xD39B_ACD9, "Crowbar (Melee)", "Pé de Cabra (Corpo a Corpo)"),
+    (0x3BB4_EDF6, "Claw Hammer (Melee)", "Martelo de Unha (Corpo a Corpo)"),
+    (0x573F_E73A, "Claw Hammer #2 (Melee)", "Martelo de Unha #2 (Corpo a Corpo)"),
+    (0xF59F_9D17, "Claw Hammer #3 (Melee)", "Martelo de Unha #3 (Corpo a Corpo)"),
+    (0x92B2_4A47, "Club Hammer (Melee)", "Marreta Curta (Corpo a Corpo)"),
+    (0x72E7_B75C, "Mallet (Melee)", "Martelo de Borracha (Corpo a Corpo)"),
+    (0x2EDA_FB4B, "Pipe (Melee)", "Cano de Ferro (Corpo a Corpo)"),
+    (0x2ADA_4BA0, "Pipe Wrench (Melee)", "Chave de Grifo (Corpo a Corpo)"),
+    (0xDC97_2F17, "Pipe Wrench #2 (Melee)", "Chave de Grifo #2 (Corpo a Corpo)"),
+    (0xC64C_C482, "Torque Wrench (Melee)", "Torquímetro (Corpo a Corpo)"),
+    (0x4F9E_6ACE, "Wrench (Melee)", "Chave Inglesa (Corpo a Corpo)"),
+    (0x5357_41A4, "Wrench #2 (Melee)", "Chave Inglesa #2 (Corpo a Corpo)"),
+    (0x6531_E559, "Wrench #3 (Melee)", "Chave Inglesa #3 (Corpo a Corpo)"),
+    (0xFB1F_3128, "Shovel (Melee)", "Pá (Corpo a Corpo)"),
+    (0x44B3_E022, "Spade (Melee)", "Pá de Corte (Corpo a Corpo)"),
+    (0x7B80_6ACE, "Tennis Racket (Melee)", "Raquete de Tênis (Corpo a Corpo)"),
+    (0x0208_AC5F, "Golf Club (Melee)", "Taco de Golfe (Corpo a Corpo)"),
+    (0x1D1E_ABBB, "Golf Club #2 (Melee)", "Taco de Golfe #2 (Corpo a Corpo)"),
+    (0x2B14_D923, "Golf Club #3 (Melee)", "Taco de Golfe #3 (Corpo a Corpo)"),
+    (0x6D3C_24F6, "Golf Club #4 (Melee)", "Taco de Golfe #4 (Corpo a Corpo)"),
+    (0x74FB_F8D2, "Golf Club #5 (Melee)", "Taco de Golfe #5 (Corpo a Corpo)"),
+    (0x6B44_EFE1, "Golf Driver (Melee)", "Taco de Golfe Driver (Corpo a Corpo)"),
+    (0xC85C_8AB8, "Golf Iron (Melee)", "Taco de Golfe Ferro (Corpo a Corpo)"),
+    (0x2874_E26D, "Golf Putter (Melee)", "Taco de Golfe Putter (Corpo a Corpo)"),
+    (0x5B5C_4885, "Mini Putter (Melee)", "Mini Taco de Golfe (Corpo a Corpo)"),
+    (0x83B3_9584, "Golf Wedge (Melee)", "Taco de Golfe Wedge (Corpo a Corpo)"),
     (0xEBA4_BBDE, "Flashlight (Melee)", "Lanterna (Corpo a Corpo)"),
     (0xCCCA_787D, "Fishing Rod (Melee)", "Vara de Pesca (Corpo a Corpo)"),
-    // Throwables
-    (0x25EA_E03C, "Sticky Bomb", "Bomba Adesiva (C4)"),
-    (0x82AC_E2D4, "Flash Grenade", "Granada de Luz (Flashbang)"),
-    (0xC24E_18BF, "Frag Grenade", "Granada de Fragmentação"),
-    (0x517A_B3F0, "Molotov", "Coquetel Molotov"),
+    (0x9B1C_613C, "Binoculars (Melee)", "Binóculos (Ferramenta)"),
+    (0xA602_3444, "Camera (Melee)", "Câmera (Ferramenta)"),
+    (0xD17E_2826, "Metal Detector (Melee)", "Detector de Metais (Ferramenta)"),
+    // Throwables & Fun Items (11)
+    (0x25EA_E03C, "Sticky Bomb (Throwable)", "Bomba Adesiva / C4 (Arremessável)"),
+    (0x82AC_E2D4, "Flash Grenade (Throwable)", "Granada de Luz / Flashbang (Arremessável)"),
+    (0xC24E_18BF, "Frag Grenade (Throwable)", "Granada de Fragmentação (Arremessável)"),
+    (0x517A_B3F0, "Molotov (Throwable)", "Coquetel Molotov (Arremessável)"),
+    (0xA2FB_1CAE, "Gas Can (Throwable)", "Galão de Gasolina (Arremessável)"),
+    (0x665A_20B5, "Basketball (Throwable)", "Bola de Basquete (Arremessável)"),
+    (0x300A_EA9F, "Football (Throwable)", "Bola de Futebol Americano (Arremessável)"),
+    (0x9BFB_EA47, "Mini Football (Throwable)", "Mini Bola de Futebol Americano (Arremessável)"),
+    (0xC35C_9BF1, "Volleyball (Throwable)", "Bola de Vôlei (Arremessável)"),
+    (0x4828_1305, "Wheee Disc (Throwable)", "Frisbee (Arremessável)"),
+    (0xB77A_8708, "Easter Egg (Throwable)", "Ovo de Páscoa (Arremessável)"),
 ];
 
 // Exact verified (weaponspec_hash, muzzle_slot_hash, suppressor_mod_hash) pairs for GTA VI 1.0.2.1.
@@ -869,48 +936,94 @@ pub fn find_confirmed_weapon(query: &str, pt: bool) -> Option<(u32, &'static str
 }
 
 pub fn weapon_catalog_list() -> Vec<(u32, String, String)> {
+    // When attached to the running game, filter via IS_WEAPON_VALID in one single scriptthread batch
+    // so only real weapons in the active build are listed (matching Kerosene's validate()).
+    let valid_set: Option<std::collections::HashSet<u32>> = crate::scriptthread::call(|| {
+        let mut set = std::collections::HashSet::with_capacity(CONFIRMED_WEAPONS.len());
+        for &(h, _, _) in &CONFIRMED_WEAPONS {
+            if native(IS_WEAPON_VALID, &[u64::from(h)]).is_some_and(|r| r[0] & 0xff != 0) {
+                set.insert(h);
+            }
+        }
+        set
+    });
     let mut out: Vec<(u32, String, String)> = CONFIRMED_WEAPONS
         .iter()
+        .filter(|&&(h, _, _)| valid_set.as_ref().is_none_or(|s| s.is_empty() || s.contains(&h)))
         .map(|&(h, en, pt)| (h, en.to_string(), pt.to_string()))
         .collect();
     out.sort_by(|a, b| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()));
     out
 }
 
+// Kerosene's Fit flags for VI_GIVE_ITEM_TO_PED_ASYNC's last cell:
+// Keep = equip if there's room; SwapRemove = if that body slot is full (2 long / 2 hand / 1 melee),
+// replace one cleanly and remove it instead of dropping it on the floor!
+const FIT_KEEP: u64 = 0;
+const FIT_SWAP_REMOVE: u64 = 1 | (2 << 32);
+
+fn weapon_carried(weapon: u32) -> bool {
+    crate::scriptthread::call(move || {
+        let me = native(PLAYER_PED_ID, &[])?;
+        Some(native(IS_PED_CARRYING_WEAPON, &[me[0], me[1], u64::from(weapon)]).is_some_and(|r| r[0] & 0xff != 0))
+    })
+    .flatten()
+    .unwrap_or(false)
+}
+
+fn give_item_fit(g: &Game, weapon: u32, fit: u64) -> bool {
+    let r = crate::scriptspawn::run_task(
+        g,
+        || crate::scriptspawn::owns(KIT_ITEM_TASK),
+        KIT_ITEM_TASK,
+        GIVE_ITEM_TO_PED,
+        move |token| {
+            let me = native(PLAYER_PED_ID, &[]).unwrap_or_default();
+            vec![me[0], me[1], 0, 0, u64::from(weapon), 0xffff_ffff_0000_0001, h("default") << 32, fit, 0, u64::from(token)]
+        },
+    );
+    r.is_some_and(|x| x.0[0] != 0)
+}
+
+fn wait_weapon_carried(weapon: u32, tries: usize) -> bool {
+    for _ in 0..tries {
+        if weapon_carried(weapon) {
+            return true;
+        }
+        crate::nap(std::time::Duration::from_millis(45));
+    }
+    weapon_carried(weapon)
+}
+
+/// Gives a single weapon cleanly onto the player's body using Kerosene's Keep -> SwapRemove protocol:
+/// never drops old weapons on the ground and never refuses when all 2 long / 2 hand / 1 melee slots are full!
+fn ensure_carried_clean(g: &Game, weapon: u32) -> bool {
+    if weapon_carried(weapon) {
+        return true;
+    }
+    // 1. Try Fit::Keep (uses free body slot with zero swap animation)
+    let _ = give_item_fit(g, weapon, FIT_KEEP);
+    if wait_weapon_carried(weapon, 8) {
+        return true;
+    }
+    // 2. Body slot full -> Fit::SwapRemove (cleanly replaces & removes old weapon, nothing dropped!)
+    let _ = give_item_fit(g, weapon, FIT_SWAP_REMOVE);
+    if wait_weapon_carried(weapon, 10) {
+        return true;
+    }
+    // 3. Fallback through worldsmith's give_one path
+    let _ = give_one(g, weapon, 0, FIT_SWAP_REMOVE);
+    if wait_weapon_carried(weapon, 8) || weapon_owned(weapon) {
+        return true;
+    }
+    false
+}
+
 pub fn give_weapon_by_hash(g: &Game, weapon: u32, label: &str) -> String {
     if crate::game::player_ped(g).is_err() {
         return tr("no player").into();
     }
-    let mut ok = weapon_owned(weapon);
-    if !ok {
-        // If giving a long gun while another long gun occupies the back slot, equip an existing
-        // long gun first so the game swaps cleanly instead of refusing.
-        if LONG.contains(&weapon) {
-            if let Some(&existing_long) = LONG.iter().find(|&&k| k != weapon && weapon_owned(k)) {
-                equip(existing_long);
-                crate::nap(std::time::Duration::from_millis(250));
-            }
-        }
-        ok = give_one(g, weapon, 0, 2 << 32).is_some_and(|v| v != 0);
-        if ok {
-            for _ in 0..6 {
-                if weapon_owned(weapon) {
-                    break;
-                }
-                crate::nap(std::time::Duration::from_millis(60));
-            }
-        }
-        if !ok || !weapon_owned(weapon) {
-            give_kit_weapon(g, weapon);
-            for _ in 0..8 {
-                if weapon_owned(weapon) {
-                    ok = true;
-                    break;
-                }
-                crate::nap(std::time::Duration::from_millis(80));
-            }
-        }
-    }
+    let ok = ensure_carried_clean(g, weapon);
     if !ok {
         return tr("Weapon not found").into();
     }
@@ -919,15 +1032,434 @@ pub fn give_weapon_by_hash(g: &Game, weapon: u32, label: &str) -> String {
     } else {
         0
     };
-    refill_owned_ammo(vec![weapon], true);
+    refill_owned_ammo(vec![weapon], false);
     if EQUIP_IN_HAND.load(Ordering::Relaxed) {
         equip(weapon);
     }
+    invalidate_body_cache();
     if supp > 0 {
         format!("{label} (+{supp} supp)")
     } else {
         label.to_string()
     }
+}
+
+pub fn drop_current_weapon() -> String {
+    let ok = crate::scriptthread::call(|| {
+        let me = native(PLAYER_PED_ID, &[])?;
+        native(MAKE_PED_DROP_WEAPON, &[me[0], me[1], 1, 0, 0, 0]);
+        Some(true)
+    })
+    .flatten()
+    .unwrap_or(false);
+    invalidate_body_cache();
+    if crate::lang::is_pt() {
+        if ok { "Arma atual solta no chão".into() } else { "Sem personagem ativo".into() }
+    } else if ok {
+        "Dropped current weapon".into()
+    } else {
+        "No player".into()
+    }
+}
+
+pub fn remove_all_ammo() -> String {
+    let ok = crate::scriptthread::call(|| {
+        let me = native(PLAYER_PED_ID, &[])?;
+        native(REMOVE_ALL_PED_AMMO, &[me[0], me[1]]);
+        Some(true)
+    })
+    .flatten()
+    .unwrap_or(false);
+    if crate::lang::is_pt() {
+        if ok { "Toda a munição foi removida".into() } else { "Sem personagem ativo".into() }
+    } else if ok {
+        "All ammunition removed".into()
+    } else {
+        "No player".into()
+    }
+}
+
+// ============================================================================
+// 6-Slot Body Loadout Builder & Saved Loadouts (Kerosene-inspired + Auto Suppressor!)
+// ============================================================================
+
+/// Body slot kind: 0 = Long Guns (2), 1 = Handguns (2), 2 = Melee (1), 3 = Throwable (1).
+pub fn weapon_body_kind(hash: u32) -> usize {
+    if let Some((_, en, _)) = CONFIRMED_WEAPONS.iter().find(|&&(h, _, _)| h == hash) {
+        match crate::icons::classify_weapon(en) {
+            crate::icons::WeaponIcon::Pistol | crate::icons::WeaponIcon::Revolver => 1,
+            crate::icons::WeaponIcon::Melee => 2,
+            crate::icons::WeaponIcon::Throwable => 3,
+            _ => 0, // Rifle, Smg, Shotgun, Sniper, Heavy -> Long Gun slot
+        }
+    } else {
+        0
+    }
+}
+
+fn carry_class_for_kind(kind: usize) -> i32 {
+    match kind {
+        0 => 3, // Long gun
+        1 => 2, // Handgun
+        2 => 1, // Melee / one-of-a-kind
+        _ => -1,
+    }
+}
+
+fn weapon_display_name(hash: u32, pt: bool) -> String {
+    if hash == 0 || hash == 0x5595_784F {
+        return if pt { "Desarmado".into() } else { "Unarmed".into() };
+    }
+    if let Some(&(_, en, pt_n)) = CONFIRMED_WEAPONS.iter().find(|&&(h, _, _)| h == hash) {
+        let s = if pt { pt_n } else { en };
+        // Short clean name without parenthetical suffix for compact body-slot summaries
+        s.split_once(" (").map(|(a, _)| a).unwrap_or(s).to_string()
+    } else {
+        format!("0x{hash:08X}")
+    }
+}
+
+struct BodyCache {
+    at: Option<std::time::Instant>,
+    current: u32,
+    carried: Vec<u32>,
+}
+
+static BODY_CACHE: Mutex<BodyCache> = Mutex::new(BodyCache { at: None, current: 0, carried: Vec::new() });
+
+pub fn invalidate_body_cache() {
+    if let Ok(mut c) = BODY_CACHE.lock() {
+        c.at = None;
+    }
+}
+
+fn refresh_body_cache_if_stale() -> (u32, Vec<u32>) {
+    {
+        let c = BODY_CACHE.lock().unwrap();
+        if let Some(t) = c.at && t.elapsed() < std::time::Duration::from_millis(600) {
+            return (c.current, c.carried.clone());
+        }
+    }
+    let res = crate::scriptthread::call(|| {
+        let me = native(PLAYER_PED_ID, &[])?;
+        let mut cur_out = [0u64; 2];
+        native(GET_CURRENT_PED_WEAPON, &[me[0], me[1], cur_out.as_mut_ptr() as u64, 0, 0]);
+        let cur = cur_out[0] as u32;
+        let mut list = Vec::new();
+        for &(h, _, _) in &CONFIRMED_WEAPONS {
+            if native(IS_PED_CARRYING_WEAPON, &[me[0], me[1], u64::from(h)]).is_some_and(|r| r[0] & 0xff != 0) {
+                list.push(h);
+            }
+        }
+        Some((cur, list))
+    })
+    .flatten();
+    let mut c = BODY_CACHE.lock().unwrap();
+    c.at = Some(std::time::Instant::now());
+    if let Some((cur, list)) = res {
+        c.current = cur;
+        c.carried = list;
+    }
+    (c.current, c.carried.clone())
+}
+
+/// Returns `(current_in_hand, [long_guns, handguns, melee, throwable])` for the Modern UI status card.
+pub fn carried_body_summary(pt: bool) -> (String, [String; 4]) {
+    let (cur, carried) = refresh_body_cache_if_stale();
+    let mut cols: [Vec<String>; 4] = Default::default();
+    for h in carried {
+        let k = weapon_body_kind(h);
+        cols[k].push(weapon_display_name(h, pt));
+    }
+    let none = if pt { "Nenhum" } else { "None" };
+    let join = |v: &Vec<String>| if v.is_empty() { none.to_string() } else { v.join(", ") };
+    (
+        weapon_display_name(cur, pt),
+        [join(&cols[0]), join(&cols[1]), join(&cols[2]), join(&cols[3])],
+    )
+}
+
+pub const BUILDER_SLOT_KINDS: [usize; 6] = [0, 0, 1, 1, 2, 3];
+static BUILDER_SLOTS: Mutex<[u32; 6]> = Mutex::new([0; 6]); // 0 = Keep
+
+fn choices_for_kind(kind: usize) -> Vec<u32> {
+    let mut v: Vec<(u32, &str)> = CONFIRMED_WEAPONS
+        .iter()
+        .filter(|&&(h, _, _)| weapon_body_kind(h) == kind)
+        .map(|&(h, en, _)| (h, en))
+        .collect();
+    v.sort_by(|a, b| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()));
+    v.into_iter().map(|(h, _)| h).collect()
+}
+
+pub fn builder_slot_value(slot: usize, pt: bool) -> String {
+    let h = BUILDER_SLOTS.lock().unwrap().get(slot).copied().unwrap_or(0);
+    if h == 0 {
+        if pt { "Manter atual".into() } else { "Keep current".into() }
+    } else {
+        weapon_display_name(h, pt)
+    }
+}
+
+pub fn step_builder_slot(slot: usize, forward: bool) -> String {
+    if slot >= 6 {
+        return String::new();
+    }
+    let choices = choices_for_kind(BUILDER_SLOT_KINDS[slot]);
+    let mut slots = BUILDER_SLOTS.lock().unwrap();
+    let cur = slots[slot];
+    let cur_idx = if cur == 0 {
+        0
+    } else {
+        choices.iter().position(|&h| h == cur).map(|i| i + 1).unwrap_or(0)
+    };
+    let total = choices.len() + 1;
+    let next_idx = if forward { (cur_idx + 1) % total } else { (cur_idx + total - 1) % total };
+    slots[slot] = if next_idx == 0 { 0 } else { choices[next_idx - 1] };
+    let val = if slots[slot] == 0 {
+        if crate::lang::is_pt() { "Manter atual".into() } else { "Keep current".into() }
+    } else {
+        weapon_display_name(slots[slot], crate::lang::is_pt())
+    };
+    val
+}
+
+pub fn load_builder_from_carried() -> String {
+    invalidate_body_cache();
+    let (_, carried) = refresh_body_cache_if_stale();
+    let mut by_k: [Vec<u32>; 4] = Default::default();
+    for h in carried {
+        let k = weapon_body_kind(h);
+        if by_k[k].len() < [2, 2, 1, 1][k] {
+            by_k[k].push(h);
+        }
+    }
+    let mut slots = BUILDER_SLOTS.lock().unwrap();
+    *slots = [
+        by_k[0].first().copied().unwrap_or(0),
+        by_k[0].get(1).copied().unwrap_or(0),
+        by_k[1].first().copied().unwrap_or(0),
+        by_k[1].get(1).copied().unwrap_or(0),
+        by_k[2].first().copied().unwrap_or(0),
+        by_k[3].first().copied().unwrap_or(0),
+    ];
+    if crate::lang::is_pt() { "Slots preenchidos com suas armas atuais".into() } else { "Builder loaded from carried weapons".into() }
+}
+
+pub fn clear_builder() -> String {
+    *BUILDER_SLOTS.lock().unwrap() = [0; 6];
+    if crate::lang::is_pt() { "Construtor limpo (todos em Manter)".into() } else { "Builder cleared (all Keep)".into() }
+}
+
+/// Clean Kerosene-style loadout applicator: removes old weapons of replaced carry classes cleanly
+/// (zero drops on the floor!), gives desired weapons via Keep/SwapRemove, attaches suppressors if enabled,
+/// refills all ammo, and equips the primary firearm.
+pub fn apply_clean_loadout(g: &Game, weapons: &[u32], keep_rest: bool, name: &str) -> String {
+    if crate::game::player_ped(g).is_err() {
+        return tr("no player").into();
+    }
+    let caps = [2usize, 2, 1, 1];
+    let mut want: [Vec<u32>; 4] = Default::default();
+    for &w in weapons {
+        if w == 0 {
+            continue;
+        }
+        let k = weapon_body_kind(w);
+        if !want[k].contains(&w) && want[k].len() < caps[k] {
+            want[k].push(w);
+        }
+    }
+    if want.iter().all(|v| v.is_empty()) {
+        return if crate::lang::is_pt() { "Escolha ao menos 1 arma no construtor".into() } else { "Pick at least 1 weapon first".into() };
+    }
+
+    invalidate_body_cache();
+    let (_, carried_now) = refresh_body_cache_if_stale();
+    let mut final_weapons: Vec<u32> = Vec::new();
+
+    for k in 0..3 {
+        if want[k].is_empty() {
+            continue;
+        }
+        let have: Vec<u32> = carried_now.iter().copied().filter(|&h| weapon_body_kind(h) == k).collect();
+        let mut fin = want[k].clone();
+        if keep_rest {
+            for &h in &have {
+                if fin.len() < caps[k] && !fin.contains(&h) {
+                    fin.push(h);
+                }
+            }
+        }
+        let need_clear = have.iter().any(|h| !fin.contains(h));
+        if need_clear {
+            let cls = carry_class_for_kind(k);
+            if cls > 0 {
+                for _ in 0..4 {
+                    let rem_now: Vec<u32> = CONFIRMED_WEAPONS
+                        .iter()
+                        .map(|&(h, _, _)| h)
+                        .filter(|&h| weapon_body_kind(h) == k && weapon_carried(h))
+                        .collect();
+                    if rem_now.is_empty() {
+                        break;
+                    }
+                    let _ = crate::scriptthread::call(move || {
+                        if let Some(me) = native(PLAYER_PED_ID, &[]) {
+                            native(REMOVE_PED_WEAPONS_OF_TYPE, &[me[0], me[1], cls as u64]);
+                        }
+                    });
+                    crate::nap(std::time::Duration::from_millis(120));
+                }
+            }
+        }
+        for &w in &fin {
+            if ensure_carried_clean(g, w) {
+                final_weapons.push(w);
+            }
+        }
+    }
+    // Throwables
+    for &w in &want[3] {
+        if ensure_carried_clean(g, w) {
+            final_weapons.push(w);
+        }
+    }
+
+    let supp = if AUTO_SUPPRESSOR.load(Ordering::Relaxed) {
+        attach_suppressors_to_weapons(g, &final_weapons)
+    } else {
+        0
+    };
+    refill_owned_ammo(final_weapons.clone(), false);
+    let _ = crate::scriptthread::call(|| {
+        if let Some(me) = native(PLAYER_PED_ID, &[]) {
+            native(REFILL_AMMO_IN_CURRENT_PED_WEAPON, &[me[0], me[1]]);
+        }
+    });
+    if let Some(&first) = want[0].first().or_else(|| want[1].first()).or_else(|| final_weapons.first()) {
+        equip(first);
+    }
+    invalidate_body_cache();
+    if supp > 0 {
+        if crate::lang::is_pt() {
+            format!("Loadout \"{name}\" pronto ({} armas, +{supp} silenciadores)", final_weapons.len())
+        } else {
+            format!("Loadout \"{name}\" ready ({} weapons, +{supp} supp)", final_weapons.len())
+        }
+    } else if crate::lang::is_pt() {
+        format!("Loadout \"{name}\" pronto ({} armas)", final_weapons.len())
+    } else {
+        format!("Loadout \"{name}\" ready ({} weapons)", final_weapons.len())
+    }
+}
+
+pub fn apply_builder_loadout(g: &Game) -> String {
+    let slots = *BUILDER_SLOTS.lock().unwrap();
+    let list: Vec<u32> = slots.into_iter().filter(|&h| h != 0).collect();
+    apply_clean_loadout(g, &list, true, if crate::lang::is_pt() { "Personalizado" } else { "Custom" })
+}
+
+#[derive(Clone, Debug)]
+pub struct SavedLoadout {
+    pub name: String,
+    pub weapons: Vec<u32>,
+}
+
+static SAVED_LOADOUTS: Mutex<Option<Vec<SavedLoadout>>> = Mutex::new(None);
+
+fn saved_loadouts_path() -> std::path::PathBuf {
+    crate::log::beside("tekila-loadouts.ini").unwrap_or_else(|| std::path::PathBuf::from("tekila-loadouts.ini"))
+}
+
+fn ensure_loadouts_loaded(guard: &mut Option<Vec<SavedLoadout>>) -> &mut Vec<SavedLoadout> {
+    if guard.is_none() {
+        let mut list = Vec::new();
+        if let Ok(txt) = std::fs::read_to_string(saved_loadouts_path()) {
+            for line in txt.lines() {
+                let t = line.trim();
+                if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
+                if let Some((nm, body)) = t.split_once('|') {
+                    let weapons: Vec<u32> = body
+                        .split(',')
+                        .filter_map(|s| u32::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok())
+                        .filter(|&h| h != 0)
+                        .collect();
+                    if !nm.trim().is_empty() && !weapons.is_empty() {
+                        list.push(SavedLoadout { name: nm.trim().to_string(), weapons });
+                    }
+                }
+            }
+        }
+        *guard = Some(list);
+    }
+    guard.as_mut().unwrap()
+}
+
+fn persist_loadouts(list: &[SavedLoadout]) {
+    let mut out = String::from("# Tekila Trainer Saved Loadouts: Name|HASH1,HASH2,...\n");
+    for lo in list {
+        let hs: Vec<String> = lo.weapons.iter().map(|h| format!("{h:08X}")).collect();
+        out.push_str(&format!("{}|{}\n", lo.name, hs.join(",")));
+    }
+    let _ = std::fs::write(saved_loadouts_path(), out);
+}
+
+pub fn saved_loadouts_snapshot() -> Vec<SavedLoadout> {
+    let mut g = SAVED_LOADOUTS.lock().unwrap();
+    ensure_loadouts_loaded(&mut g).clone()
+}
+
+pub fn save_current_loadout() -> String {
+    invalidate_body_cache();
+    let (_, carried) = refresh_body_cache_if_stale();
+    if carried.is_empty() {
+        return if crate::lang::is_pt() { "Você não está carregando armas para salvar".into() } else { "You are not carrying any weapons to save".into() };
+    }
+    let mut g = SAVED_LOADOUTS.lock().unwrap();
+    let list = ensure_loadouts_loaded(&mut g);
+    let name = format!("Loadout #{}", list.len() + 1);
+    list.push(SavedLoadout { name: name.clone(), weapons: carried });
+    persist_loadouts(list);
+    if crate::lang::is_pt() { format!("Loadout salvo: {name}") } else { format!("Saved loadout: {name}") }
+}
+
+pub fn save_builder_loadout() -> String {
+    let slots = *BUILDER_SLOTS.lock().unwrap();
+    let weapons: Vec<u32> = slots.into_iter().filter(|&h| h != 0).collect();
+    if weapons.is_empty() {
+        return if crate::lang::is_pt() { "Escolha ao menos 1 arma no construtor".into() } else { "Pick at least 1 weapon first".into() };
+    }
+    let mut g = SAVED_LOADOUTS.lock().unwrap();
+    let list = ensure_loadouts_loaded(&mut g);
+    let name = format!("Custom #{}", list.len() + 1);
+    list.push(SavedLoadout { name: name.clone(), weapons });
+    persist_loadouts(list);
+    if crate::lang::is_pt() { format!("Loadout salvo: {name}") } else { format!("Saved loadout: {name}") }
+}
+
+pub fn apply_saved_loadout(g: &Game, idx: usize) -> String {
+    let list = saved_loadouts_snapshot();
+    let Some(lo) = list.get(idx).cloned() else {
+        return if crate::lang::is_pt() { "Loadout não encontrado".into() } else { "Loadout not found".into() };
+    };
+    apply_clean_loadout(g, &lo.weapons, false, &lo.name)
+}
+
+pub fn delete_saved_loadout(idx: usize) -> String {
+    let mut g = SAVED_LOADOUTS.lock().unwrap();
+    let list = ensure_loadouts_loaded(&mut g);
+    if idx >= list.len() {
+        return if crate::lang::is_pt() { "Slot inválido".into() } else { "Invalid slot".into() };
+    }
+    let removed = list.remove(idx);
+    persist_loadouts(list);
+    if crate::lang::is_pt() { format!("Loadout removido: {}", removed.name) } else { format!("Deleted loadout: {}", removed.name) }
+}
+
+pub fn saved_loadout_summary(lo: &SavedLoadout, pt: bool) -> String {
+    lo.weapons.iter().map(|&h| weapon_display_name(h, pt)).collect::<Vec<_>>().join(", ")
 }
 
 pub fn weapon_catalog_action(g: &Game, action: usize, name: &str) -> String {
@@ -1267,52 +1799,19 @@ pub fn apply_weapon_kit(g: &Game, index: usize) -> String {
     if crate::game::player_ped(g).is_err() {
         return tr("no player").into();
     }
-    let mut confirmed = Vec::new();
+    let mut chosen = Vec::new();
     for alternatives in weapons {
         for &weapon in *alternatives {
-            match kit_weapon_state(weapon) {
-                None => continue,
-                Some(true) => {}
-                Some(false) => {
-                    // Use give_one first so full long-gun slots still accept the kit weapon cleanly.
-                    let mut gave = give_one(g, weapon, 0, 2 << 32).is_some_and(|r| r != 0);
-                    if !gave {
-                        give_kit_weapon(g, weapon);
-                        gave = true;
-                    }
-                    if gave {
-                        for _ in 0..8 {
-                            if kit_weapon_state(weapon) == Some(true) {
-                                break;
-                            }
-                            crate::nap(std::time::Duration::from_millis(80));
-                        }
-                    }
-                    if kit_weapon_state(weapon) != Some(true) {
-                        continue;
-                    }
-                }
+            if kit_weapon_state(weapon).is_some() {
+                chosen.push(weapon);
+                break;
             }
-            confirmed.push(weapon);
-            break;
         }
     }
-    let Some(&primary) = confirmed.first() else {
+    if chosen.is_empty() {
         return tr("Kit unavailable").into();
-    };
-    let supp = if AUTO_SUPPRESSOR.load(Ordering::Relaxed) {
-        attach_suppressors_to_weapons(g, &confirmed)
-    } else {
-        0
-    };
-    refill_owned_ammo(confirmed.clone(), true);
-    equip(primary);
-    log!("people: kit {label}: confirmed {confirmed:x?}, suppressors={supp}");
-    if supp > 0 {
-        format!("{}: {}/{} (+{supp} supp)", tr(label), confirmed.len(), weapons.len())
-    } else {
-        format!("{}: {}/{}", tr(label), confirmed.len(), weapons.len())
     }
+    apply_clean_loadout(g, &chosen, false, tr(label))
 }
 
 const SUPPRESSOR_TAGS: [u32; 4] = [

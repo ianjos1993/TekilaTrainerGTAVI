@@ -119,14 +119,15 @@ pub fn classify_weapon(name: &str) -> WeaponIcon {
     {
         WeaponIcon::Melee
     // 2. Throwables
-    } else if n.contains("molotov")
+    } else if n.contains("(throwable)")
+        || n.contains("molotov")
         || n.contains("sticky bomb")
         || n.contains("frag grenade")
         || n.contains("flash grenade")
         || n.contains("c4")
         || n.contains("smoke")
         || n.contains("mine")
-        || n.contains("flare")
+        || (n.contains("flare") && !n.contains("pistol"))
         || (n.contains("grenade") && !n.contains("launcher"))
     {
         WeaponIcon::Throwable
