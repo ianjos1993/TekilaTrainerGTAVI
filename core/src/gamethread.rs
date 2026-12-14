@@ -12,6 +12,7 @@ const EXPECT: u64 = u64::from_le_bytes([0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56
 type Job = Box<dyn FnOnce() + Send>;
 static QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 static AT: AtomicU64 = AtomicU64::new(0);
+static ORIG_BYTES: AtomicU64 = AtomicU64::new(0);
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 static OPEN: AtomicBool = AtomicBool::new(false);
 
@@ -35,7 +36,7 @@ extern "system" fn on_tick() {
     IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
 }
 
-fn trampoline(back: u64) -> Vec<u8> {
+fn build_trampoline(prologue: &[u8], back: u64) -> Vec<u8> {
     let mut c = vec![0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53];
     c.extend([0x48, 0x83, 0xec, 0x60]);
     for n in 0..6u8 {
@@ -51,7 +52,7 @@ fn trampoline(back: u64) -> Vec<u8> {
     }
     c.extend([0x48, 0x83, 0xc4, 0x60]);
     c.extend([0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41, 0x58, 0x5a, 0x59, 0x58]);
-    c.extend(EXPECT.to_le_bytes());
+    c.extend_from_slice(prologue);
     c.extend([0xff, 0x25, 0, 0, 0, 0]);
     c.extend(back.to_le_bytes());
     c
@@ -59,18 +60,32 @@ fn trampoline(back: u64) -> Vec<u8> {
 
 pub fn install(g: &Game) {
     let site = g.base + SITE;
-    if crate::vmhook::patch(site, EXPECT, trampoline, 3) {
+    if crate::vmhook::patch(site, EXPECT, |back| build_trampoline(&EXPECT.to_le_bytes(), back), 3) {
         AT.store(site, Ordering::SeqCst);
+        ORIG_BYTES.store(EXPECT, Ordering::SeqCst);
         OPEN.store(true, Ordering::SeqCst);
         log!("gamethread: installed");
+    } else if let Some(orig) = crate::mem::read::<u64>(site) {
+        let b = orig.to_le_bytes();
+        if b[0] == 0xE9 {
+            let rel = i32::from_le_bytes([b[1], b[2], b[3], b[4]]);
+            let prev = (site + 5).wrapping_add(rel as i64 as u64);
+            if crate::vmhook::patch(site, orig, move |_| build_trampoline(&[], prev), 0) {
+                AT.store(site, Ordering::SeqCst);
+                ORIG_BYTES.store(orig, Ordering::SeqCst);
+                OPEN.store(true, Ordering::SeqCst);
+                log!("gamethread: chained existing E9 hook -> {prev:#x}");
+            }
+        }
     }
 }
 
 pub fn remove() {
     OPEN.store(false, Ordering::SeqCst);
     let site = AT.swap(0, Ordering::SeqCst);
+    let orig = ORIG_BYTES.swap(0, Ordering::SeqCst);
     if site != 0 {
-        unsafe { crate::vmhook::store_code(site, EXPECT) };
+        unsafe { crate::vmhook::store_code(site, if orig != 0 { orig } else { EXPECT }) };
     }
     std::thread::sleep(Duration::from_millis(200));
     while IN_FLIGHT.load(Ordering::SeqCst) != 0 {

@@ -82,11 +82,24 @@ extern "system" fn on_call(obj: u64, vtable: u64) {
 
 pub(crate) fn alloc_near(target: u64) -> Option<u64> {
     let start = target & !0xffff;
-    for k in 1..16_000u64 {
-        let at = start.checked_sub(k * 0x1_0000)?;
+    let try_at = |at: u64| -> Option<u64> {
+        if at < 0x1_0000 {
+            return None;
+        }
+        if i32::try_from(at as i64 - (target as i64 + 5)).is_err() {
+            return None;
+        }
         let p = unsafe { VirtualAlloc(at as *const _, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) };
-        if !p.is_null() {
-            return Some(p as u64);
+        (!p.is_null()).then_some(p as u64)
+    };
+    // Search BOTH above and below target within ±2 GB so rel32 JMP works even when VODKA/Xbox reserves low memory.
+    for k in 1..32_000u64 {
+        let delta = k * 0x1_0000;
+        if let Some(above) = start.checked_add(delta).and_then(try_at) {
+            return Some(above);
+        }
+        if let Some(below) = start.checked_sub(delta).and_then(try_at) {
+            return Some(below);
         }
     }
     None

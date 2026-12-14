@@ -1147,16 +1147,23 @@ fn refresh_body_cache_if_stale() -> (u32, Vec<u32>) {
         let cur = cur_out[0] as u32;
         let mut list = Vec::new();
         for &(h, _, _) in &CONFIRMED_WEAPONS {
-            if native(IS_PED_CARRYING_WEAPON, &[me[0], me[1], u64::from(h)]).is_some_and(|r| r[0] & 0xff != 0) {
+            let w64 = u64::from(h);
+            let carrying = native(IS_PED_CARRYING_WEAPON, &[me[0], me[1], w64]).is_some_and(|r| r[0] & 0xff != 0);
+            let got = carrying
+                || native(HAS_PED_GOT_WEAPON, &[me[0], me[1], w64, 0xffff_ffff, 0]).is_some_and(|r| r[0] & 0xff != 0);
+            if got {
                 list.push(h);
             }
+        }
+        if cur != 0 && cur != 0x5595_784F && !list.contains(&cur) {
+            list.push(cur);
         }
         Some((cur, list))
     })
     .flatten();
     let mut c = BODY_CACHE.lock().unwrap();
-    c.at = Some(std::time::Instant::now());
     if let Some((cur, list)) = res {
+        c.at = Some(std::time::Instant::now());
         c.current = cur;
         c.carried = list;
     }
@@ -1801,11 +1808,15 @@ pub fn apply_weapon_kit(g: &Game, index: usize) -> String {
     }
     let mut chosen = Vec::new();
     for alternatives in weapons {
+        let mut picked = None;
         for &weapon in *alternatives {
             if kit_weapon_state(weapon).is_some() {
-                chosen.push(weapon);
+                picked = Some(weapon);
                 break;
             }
+        }
+        if let Some(w) = picked.or_else(|| alternatives.first().copied()) {
+            chosen.push(w);
         }
     }
     if chosen.is_empty() {

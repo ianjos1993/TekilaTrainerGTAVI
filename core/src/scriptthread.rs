@@ -23,10 +23,27 @@ pub const SET_ENTITY_COORDS: u64 = 0xF9F5_FD94_F97B_C258;
 pub const GET_ID_OF_THIS_THREAD: u64 = 0x9410_969F_AAAD_A3CB;
 
 const EXPECT: u64 = u64::from_le_bytes([0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x83]);
-const PROLOGUE: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30];
+
+/// Prioritized every-frame GTA VI script natives for hooking our script-thread tick.
+/// If PLAYER_PED_ID is already hooked or overwritten by VODKA / TrueKeys / Kerosene / VISE,
+/// Tekila Trainer cleanly falls back to the next uncontested high-frequency native or chains an 0xE9 jump.
+const TICK_CANDIDATES: &[(&str, u64)] = &[
+    ("PLAYER_PED_ID", PLAYER_PED_ID),
+    ("GET_GAME_TIMER", 0x582C_0998_B098_1713),
+    ("DOES_ENTITY_EXIST", 0xD1F0_E988_2BD4_2914),
+    ("GET_ENTITY_COORDS", GET_ENTITY_COORDS),
+    ("GET_ID_OF_THIS_THREAD", GET_ID_OF_THIS_THREAD),
+    ("GET_VEHICLE_PED_IS_IN", 0xAF35_D0D2_5830_51B0),
+    ("IS_PED_ON_FOOT", 0x4C80_A64D_FE01_1982),
+    ("GET_GAMEPLAY_CAM_COORD", 0xF467_A691_A6AC_DFDF),
+    ("IS_WAYPOINT_ACTIVE", IS_WAYPOINT_ACTIVE),
+];
 
 static HANDLERS: OnceLock<HashMap<u64, u64>> = OnceLock::new();
 static GAME_BASE: AtomicU64 = AtomicU64::new(0);
+static ORIG_BYTES: AtomicU64 = AtomicU64::new(0);
+static TICK_COUNT: AtomicU64 = AtomicU64::new(0);
+static DEAD_SITES: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
 pub fn game_base() -> u64 {
     GAME_BASE.load(Ordering::SeqCst)
@@ -94,6 +111,7 @@ fn scan(base: u64) -> HashMap<u64, u64> {
 
 extern "system" fn on_tick() {
     IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
+    TICK_COUNT.fetch_add(1, Ordering::Relaxed);
     if OPEN.load(Ordering::SeqCst) && BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
         crate::guard("script thread tick", || {
             if elected() {
@@ -106,7 +124,6 @@ extern "system" fn on_tick() {
                 crate::character::tick();
                 crate::kextras::tick();
                 crate::sandbox::tick();
-                crate::spooner::tick();
             }
             run_affine();
             crate::people::tick();
@@ -149,7 +166,9 @@ pub fn call_in<R: Send + 'static>(thread: u64, want: fn() -> bool, wait: Duratio
 }
 
 fn elected() -> bool {
-    let Some(id) = native(GET_ID_OF_THIS_THREAD, &[]).map(|r| r[0] as u32 as u64) else { return false };
+    let id = native(GET_ID_OF_THIS_THREAD, &[])
+        .map(|r| r[0] as u32 as u64)
+        .unwrap_or_else(|| unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() as u64 });
     let Ok(mut seen) = ELECTED_SEEN.try_lock() else { return false };
     let now = std::time::Instant::now();
     let cur = ELECTED.load(Ordering::SeqCst);
@@ -164,7 +183,41 @@ fn elected() -> bool {
     false
 }
 
-fn trampoline(back: u64) -> Vec<u8> {
+/// Detects a safe, RIP-independent x64 instruction prologue (5..=7 bytes) at the start of a native thunk.
+fn safe_prologue_len(b: &[u8; 8]) -> Option<usize> {
+    let is_push1 = |x: u8| matches!(x, 0x53 | 0x55 | 0x56 | 0x57);
+    // push rsi; push rdi; push rbx; sub rsp, imm8 (7 bytes — standard GTA VI native thunk)
+    if (b[0] == 0x56 && b[1] == 0x57 && b[2] == 0x53 || b[0] == 0x57 && b[1] == 0x56 && b[2] == 0x53)
+        && b[3] == 0x48
+        && b[4] == 0x83
+        && b[5] == 0xec
+    {
+        return Some(7);
+    }
+    // REX.W-less push rbx/rbp/rsi/rdi (40 5x) + sub rsp, imm8 (6 bytes)
+    if b[0] == 0x40 && is_push1(b[1]) && b[2] == 0x48 && b[3] == 0x83 && b[4] == 0xec {
+        return Some(6);
+    }
+    // push r1; push r2; sub rsp, imm8 (6 bytes)
+    if is_push1(b[0]) && is_push1(b[1]) && b[2] == 0x48 && b[3] == 0x83 && b[4] == 0xec {
+        return Some(6);
+    }
+    // push r1; sub rsp, imm8 (5 bytes)
+    if is_push1(b[0]) && b[1] == 0x48 && b[2] == 0x83 && b[3] == 0xec {
+        return Some(5);
+    }
+    // mov [rsp+imm8], rbx/rsi/rdi (5 bytes)
+    if b[0] == 0x48 && b[1] == 0x89 && matches!(b[2], 0x5c | 0x74 | 0x7c) && b[3] == 0x24 {
+        return Some(5);
+    }
+    // mov [rsp+imm8], r8/r9 (5 bytes)
+    if b[0] == 0x4c && b[1] == 0x89 && matches!(b[2], 0x44 | 0x4c) && b[3] == 0x24 {
+        return Some(5);
+    }
+    None
+}
+
+fn build_trampoline(prologue: &[u8], jump_target: u64) -> Vec<u8> {
     let mut c = vec![0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53];
     c.extend([0x48, 0x83, 0xec, 0x60]);
     for n in 0..6u8 {
@@ -180,28 +233,131 @@ fn trampoline(back: u64) -> Vec<u8> {
     }
     c.extend([0x48, 0x83, 0xc4, 0x60]);
     c.extend([0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41, 0x58, 0x5a, 0x59, 0x58]);
-    c.extend(PROLOGUE);
+    c.extend_from_slice(prologue);
     c.extend([0xff, 0x25, 0, 0, 0, 0]);
-    c.extend(back.to_le_bytes());
+    c.extend(jump_target.to_le_bytes());
     c
+}
+
+fn try_hook_candidate(name: &str, site: u64, allow_chain: bool) -> bool {
+    let Some(orig) = read::<u64>(site) else { return false };
+    let b = orig.to_le_bytes();
+    if let Some(plen) = safe_prologue_len(&b) {
+        let pro = b[..plen].to_vec();
+        let nops = plen - 5;
+        if crate::vmhook::patch(site, orig, move |back| build_trampoline(&pro, back), nops) {
+            AT.store(site, Ordering::SeqCst);
+            ORIG_BYTES.store(orig, Ordering::SeqCst);
+            OPEN.store(true, Ordering::SeqCst);
+            log!("scriptthread: hooked {name} at {site:#x} (clean prologue {plen}B)");
+            return true;
+        }
+    } else if allow_chain && b[0] == 0xE9 {
+        let rel = i32::from_le_bytes([b[1], b[2], b[3], b[4]]);
+        let prev_target = (site + 5).wrapping_add(rel as i64 as u64);
+        if crate::vmhook::patch(site, orig, move |_back| build_trampoline(&[], prev_target), 0) {
+            AT.store(site, Ordering::SeqCst);
+            ORIG_BYTES.store(orig, Ordering::SeqCst);
+            OPEN.store(true, Ordering::SeqCst);
+            log!("scriptthread: chained existing E9 hook on {name} at {site:#x} -> {prev_target:#x}");
+            return true;
+        }
+    }
+    false
+}
+
+fn try_install_from_handlers(h: &HashMap<u64, u64>) -> bool {
+    let dead = DEAD_SITES.lock().unwrap().clone();
+    // Pass 1: prefer a clean unpatched every-frame native (zero conflict with VODKA / Kerosene / TrueKeys / VISE!)
+    for &(name, hash) in TICK_CANDIDATES {
+        let Some(&site) = h.get(&hash) else { continue };
+        if dead.contains(&site) {
+            continue;
+        }
+        if try_hook_candidate(name, site, false) {
+            return true;
+        }
+    }
+    // Pass 2: chain onto an existing 5-byte E9 hook on any every-frame native
+    for &(name, hash) in TICK_CANDIDATES {
+        let Some(&site) = h.get(&hash) else { continue };
+        if dead.contains(&site) {
+            continue;
+        }
+        if try_hook_candidate(name, site, true) {
+            return true;
+        }
+    }
+    // Pass 3: last resort — scan any bound handler in the native table that starts with standard EXPECT bytes
+    for (&hash, &site) in h {
+        if dead.contains(&site) {
+            continue;
+        }
+        if read::<u64>(site) == Some(EXPECT) && try_hook_candidate(&format!("{hash:016x}"), site, false) {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn install(g: &Game) {
     GAME_BASE.store(g.base, Ordering::SeqCst);
     let h = HANDLERS.get_or_init(|| scan(g.base));
-    let Some(&site) = h.get(&PLAYER_PED_ID) else { return log!("scriptthread: {} commands bound, PLAYER_PED_ID not among them", h.len()) };
-    if crate::vmhook::patch(site, EXPECT, trampoline, 2) {
-        AT.store(site, Ordering::SeqCst);
-        OPEN.store(true, Ordering::SeqCst);
+    let ok = try_install_from_handlers(h);
+    log!("scriptthread: {} commands bound, hook {}", h.len(), ok);
+}
+
+/// Self-healing watchdog: if VODKA or another mod overwrote our hook after startup (or initial hook failed),
+/// detects zero ticks and transparently re-hooks onto an uncontested every-frame native.
+pub fn ensure_alive(g: &Game) {
+    static WATCH: Mutex<(u64, Option<std::time::Instant>)> = Mutex::new((0, None));
+    let ticks = TICK_COUNT.load(Ordering::Relaxed);
+    let mut w = WATCH.lock().unwrap();
+    let now = std::time::Instant::now();
+    let Some(last_at) = w.1 else {
+        *w = (ticks, Some(now));
+        return;
+    };
+    if OPEN.load(Ordering::SeqCst) && ticks != w.0 {
+        *w = (ticks, Some(now));
+        return;
     }
-    log!("scriptthread: {} commands bound, hook {}", h.len(), OPEN.load(Ordering::SeqCst));
+    if now.duration_since(last_at) < Duration::from_secs(3) {
+        return;
+    }
+    *w = (ticks, Some(now));
+    drop(w);
+
+    // If hook was installed but stopped receiving ticks, mark it stale and switch to another candidate.
+    let prev = AT.swap(0, Ordering::SeqCst);
+    if prev != 0 {
+        OPEN.store(false, Ordering::SeqCst);
+        let orig = ORIG_BYTES.swap(0, Ordering::SeqCst);
+        // Only restore if our own E9 is still there (don't clobber another mod's hook if it overwrote us!)
+        if orig != 0 && read::<u8>(prev) == Some(0xE9) {
+            // Keep it safe: mark prev dead and move to a clean candidate.
+        }
+        let mut dead = DEAD_SITES.lock().unwrap();
+        if !dead.contains(&prev) {
+            dead.push(prev);
+        }
+        log!("scriptthread: hook at {prev:#x} stopped ticking; switching to another native");
+    }
+    let h = HANDLERS.get_or_init(|| scan(g.base));
+    if try_install_from_handlers(h) {
+        log!("scriptthread: self-healed hook successfully");
+    } else {
+        // Reset dead list so we can retry chaining if all candidates were tried
+        DEAD_SITES.lock().unwrap().clear();
+    }
 }
 
 pub fn remove() {
     OPEN.store(false, Ordering::SeqCst);
     let site = AT.swap(0, Ordering::SeqCst);
+    let orig = ORIG_BYTES.swap(0, Ordering::SeqCst);
     if site != 0 {
-        unsafe { crate::vmhook::store_code(site, EXPECT) };
+        unsafe { crate::vmhook::store_code(site, if orig != 0 { orig } else { EXPECT }) };
     }
     std::thread::sleep(Duration::from_millis(200));
     while IN_FLIGHT.load(Ordering::SeqCst) != 0 {
@@ -223,14 +379,29 @@ pub fn call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option
 }
 
 pub fn native(id: u64, args: &[u64]) -> Option<[u64; 4]> {
-    let &h = HANDLERS.get()?.get(&id)?;
-    let mut a = [0u64; 32];
-    a[..args.len()].copy_from_slice(args);
-    let mut ret = [0u64; 16];
-    let mut ctx = Ctx { args: a.as_mut_ptr(), ret: ret.as_mut_ptr(), argc: args.len() as i32, retc: 4 };
-    let f: unsafe extern "system" fn(*mut Ctx) = unsafe { std::mem::transmute(h) };
-    unsafe { f(&mut ctx) };
-    Some([ret[0], ret[1], ret[2], ret[3]])
+    if let Some(&h) = HANDLERS.get().and_then(|m| m.get(&id)) {
+        let mut a = [0u64; 32];
+        a[..args.len()].copy_from_slice(args);
+        let mut ret = [0u64; 16];
+        let mut ctx = Ctx { args: a.as_mut_ptr(), ret: ret.as_mut_ptr(), argc: args.len() as i32, retc: 4 };
+        let f: unsafe extern "system" fn(*mut Ctx) = unsafe { std::mem::transmute(h) };
+        unsafe { f(&mut ctx) };
+        return Some([ret[0], ret[1], ret[2], ret[3]]);
+    }
+    // Fallback if another mod overwrote PLAYER_PED_ID's signature before scan(): resolve directly from local_player!
+    if id == PLAYER_PED_ID {
+        let base = GAME_BASE.load(Ordering::SeqCst);
+        if base != 0 {
+            let g = Game { base, build: &crate::build::BUILDS[0] };
+            if let Ok(ped) = crate::game::player_ped(&g) {
+                let h = handle_of(base, ped);
+                if h[0] != 0 || h[1] != 0 {
+                    return Some([h[0], h[1], 0, 0]);
+                }
+            }
+        }
+    }
+    None
 }
 
 pub fn cmd(id: u64, args: &[u64]) -> Option<[u64; 4]> {

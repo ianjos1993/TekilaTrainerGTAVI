@@ -276,7 +276,7 @@ pub(crate) const SECTIONS: [(&str, &str, &[usize]); 26] = [
     ("Clothes", "Take off / put back; outfit next, remove piece, put piece back", &[60, 90, 57, 58, 59]),
     ("Body", "Chest and butt jiggle, muscle, weight, body type, training, apply", &[83, 84, 95, 94, 96, 226, 227, 228, 97]),
     ("Traffic", "Remove people, remove traffic, aggressive, kill near, clear area", &[TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 73, 75]),
-    ("Spawn", "Props and buildings", &[0, 1, 290, 291, 292, 293, 294, 295, 296, 297]),
+    ("Spawn", "Props and buildings", &[0, 1]),
     ("Money", "Cash, bank, wallet & bank status, no wallet limit, empty the bank", &[85, 13, 244, 245, TOGGLE + 30, 35, 86]),
     ("Keys", "Rebind the menu keys", &[92, 93, 99]),
     ("Weapon kits", "Ready-made loadouts, custom kits with attachments, save or load a kit", &[217, 218, 219, 220, 221, 222, 223, 224, 225]),

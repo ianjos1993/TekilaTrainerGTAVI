@@ -872,10 +872,10 @@ struct TextDraw {
     align: u32,
 }
 
-// Sidebar layout order (matching menu::SECTIONS top 0..12 + 2 dedicated Kerosene tabs)
+// Sidebar layout order (matching menu::SECTIONS top 0..12 + dedicated Sandbox tab)
 const TAB_SANDBOX: usize = 12;
 const TAB_SPOONER: usize = 13;
-const SIDEBAR_TRAINER: [usize; 12] = [2, 1, 0, 3, 4, 5, 6, 7, 8, 9, TAB_SANDBOX, TAB_SPOONER];
+const SIDEBAR_TRAINER: [usize; 11] = [2, 1, 0, 3, 4, 5, 6, 7, 8, 9, TAB_SANDBOX];
 const SIDEBAR_SYSTEM: [usize; 2] = [10, 11];
 
 fn collect_section_items(sec_idx: usize) -> Vec<usize> {
@@ -4101,8 +4101,6 @@ mod tests {
         let _guard = TEST_LOCK.lock().unwrap();
         let views = [
             (TAB_SANDBOX, 0usize),
-            (TAB_SPOONER, 0),
-            (TAB_SPOONER, 1),
             (1, 0), // Weapons -> Arsenal (117)
             (1, 1), // Weapons -> Loadouts (6 slots)
             (1, 2), // Weapons -> Bullets & Options

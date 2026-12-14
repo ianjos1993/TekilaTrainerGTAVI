@@ -156,6 +156,7 @@ fn run() {
     let mut fp = false;
     while nap(Duration::from_millis(50)) {
         guard("worker tick", || {
+            scriptthread::ensure_alive(&g);
             menu::tick(&g);
             esp::tick(&g);
             garage::tick(&g);
