@@ -333,33 +333,39 @@ pub(crate) const TOGGLE: usize = 100;
 pub(crate) const SUB: usize = 900;
 const TOP: usize = 12;
 
-pub(crate) const SECTIONS: [(&str, &str, &[usize]); 26] = [
-    ("Player", "Invincible, damage proofs, stamina, focus, fast run, strength, no ragdoll, noclip, fly, heal, armor", &[26, SUB + 12, 28, TOGGLE + 3, 240, 241, TOGGLE + 32, TOGGLE + 38, TOGGLE + 1, TOGGLE + 23, TOGGLE + 39, 43, 29, 51, TOGGLE + 16]),
-    ("Weapons", "Give all weapons, weapon kits, infinite ammo, no reload, bullets, weapons anywhere", &[49, 229, SUB + 25, 27, TOGGLE, 242, 243, SUB + 13, TOGGLE + 24, 207, 208, 209]),
-    ("Vehicles", "My vehicles, tuning, looks, controls; spawn, bring, lock, remove", &[SUB + 14, SUB + 15, SUB + 16, SUB + 17, 2, 202, 10, 3, 40, 4, 11]),
-    ("Character & body", "Switch character, play as someone else, your clothes, body", &[76, 77, 258, 259, 285, 286, 287, 288, 289, SUB + 18, SUB + 19, SUB + 20]),
-    ("People", "Spawn people and enemies, copy someone, saved people, bodyguards, nearby", &[64, 45, 46, 44, 88, 89, 63, 47, 66, 48, 61, 54, 230, 231, 210, 211, 212, 213, 214]),
+pub(crate) const SECTIONS: [(&str, &str, &[usize]); 32] = [
+    ("Player", "Invincible, damage proofs, stamina, focus, fast run, strength, no ragdoll, noclip, fly, heal, armor", &[29, 51, 26, SUB + 12, 28, TOGGLE + 3, TOGGLE + 16, TOGGLE + 1, TOGGLE + 32, 241, 240, TOGGLE + 38, TOGGLE + 23, TOGGLE + 39, 43]),
+    ("Weapons", "Give all weapons, weapon kits, infinite ammo, no reload, bullets, weapons anywhere", &[49, 207, 229, 27, TOGGLE, TOGGLE + 24, 301, 302, SUB + 25, 208, 209, SUB + 13]),
+    ("Vehicles", "My vehicles, tuning, looks, controls; spawn, bring, lock, remove", &[SUB + 14, 2, 202, 10, 3, 4, 11, SUB + 26, SUB + 15, SUB + 16, SUB + 17]),
+    ("Character & body", "Switch character, play as someone else, your clothes, body", &[76, 77, 258, 259, 285, SUB + 18, SUB + 19, SUB + 20, SUB + 23, SUB + 28]),
+    ("People", "Spawn people and enemies, copy someone, saved people, bodyguards, nearby", &[SUB + 29, SUB + 30, SUB + 31]),
     ("World", "ESP, weather, time, slow motion, traffic and people, riot, anyone can die, spawn props", &[55, 56, 257, 254, 41, TOGGLE + 22, 31, TOGGLE + 15, TOGGLE + 14, SUB + 21, SUB + 22, TOGGLE + 40, TOGGLE + 41]),
     ("Police", "Wanted level, heat, suspect stars", &[23, 24, 87, 25, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26]),
     ("Teleport", "Waypoint, mission objective, nuke, forward, up, 10 saved positions", &[9, 53, 74, 5, 6, 7, 8, 200, 201, 204]),
-    ("Money & Jason & Lucia", "Money; relationship status; Jason's and Lucia's criminal profile", &[SUB + 23, 50, 65, 79]),
+    ("Money", "Cash, bank, wallet & bank status, no wallet limit, empty the bank", &[85, 13, 244, 245, TOGGLE + 30, 35, 86]),
     ("Story", "Skip checkpoint, auto-skip on fail, skip cutscenes", &[62, TOGGLE + 28, TOGGLE + 27]),
-    ("Camera & GUI", "First person, free camera, hide HUD, hide prompts, see-through me, no black bars, vignette off or a colour", &[TOGGLE + 29, TOGGLE + 35, 255, 256, TOGGLE + 36, 205, 215, TOGGLE + crate::toggles::HIDE_PROMPTS, TOGGLE + 33, TOGGLE + 42, TOGGLE + 43]),
+    ("Camera & GUI", "First person, free camera, hide HUD, hide prompts, see-through me, no black bars, vignette off or a colour", &[TOGGLE + 29, TOGGLE + 35, 255, 256, TOGGLE + 36, TOGGLE + crate::toggles::HIDE_PROMPTS, TOGGLE + 33, TOGGLE + 42, TOGGLE + 43]),
     ("Menu", "Menu position, language, keys, reset everything, credits, unload Tekila Trainer", &[234, 42, 98, SUB + 24, 206, 80, 216, 91]),
     ("Damage proofs", "Bullets, fire, blasts, staggers, falls", &[TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 18, TOGGLE + 2]),
-    ("Bullets", "Fire bullets, explosive bullets", &[242, 243, 298, 299, 300, TOGGLE + 37, TOGGLE + 10, 301, 302]),
+    ("Bullets & explosions", "One-hit kill, impact gun, fire and explosive bullets, explosion type, size and sound", &[242, 243, TOGGLE + 37, TOGGLE + 10, 298, 299, 300]),
     ("My vehicles", "Your own cars: bring, claim, call, copy, remove, tracker, autopilot", &[71, 22, 34, 20, 21, 32, 72, 253]),
-    ("Vehicle tuning", "Repair, flip, max out, boost, refuel, fuel, invincible, auto-repair, nitrous", &[30, 36, 33, 37, 250, 246, 247, 248, 249, 251, 252, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
+    ("Vehicle tuning", "Max out, boost, jump, grip, brakes, power, nitrous", &[33, 37, 250, 246, 247, 248, 249, TOGGLE + 7]),
     ("Vehicle looks", "Clean or filthy, random looks, paint, finish, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12]),
-    ("Controls", "Engine, lights, doors, hazard lights, speedometer", &[67, 68, 232, 233, 69, 235, 236, 70, TOGGLE + 31, 203, 237, 238]),
+    ("Controls", "Engine, lights, doors, indicators, locks, speedometer", &[67, 68, 232, 233, 69, 235, 236, 70, 40, 251, 252, SUB + 27]),
     ("Playable characters", "Play as Vicki, Mandy, or back to yourself", &[81, 82, 78]),
     ("Clothes", "Take off / put back; outfit next, remove piece, put piece back", &[60, 90, 57, 58, 59]),
     ("Body", "Chest and butt jiggle, muscle, weight, body type, training, apply", &[83, 84, 95, 94, 96, 226, 227, 228, 97]),
     ("Traffic", "Remove people, remove traffic, aggressive, kill near, clear area", &[TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 73, 75]),
     ("Spawn", "Props and buildings", &[0, 1]),
-    ("Money", "Cash, bank, wallet & bank status, no wallet limit, empty the bank", &[85, 13, 244, 245, TOGGLE + 30, 35, 86]),
+    ("Jason & Lucia", "Relationship status and criminal profiles", &[50, 65, 79]),
     ("Keys", "Rebind the menu keys", &[92, 93, 99]),
     ("Weapon kits", "Ready-made loadouts, custom kits with attachments, save or load a kit", &[217, 218, 219, 220, 221, 222, 223, 224, 225]),
+    ("Repair & protection", "Repair, flip, refuel, invincible, auto-repair, infinite fuel", &[30, 36, 38, TOGGLE + 11, TOGGLE + 12, TOGGLE + 21]),
+    ("Speedometer", "On or off, unit, dashboard style, position", &[TOGGLE + 31, 203, 237, 238]),
+    ("Quick animations", "Random animation, stop, animal jump and fly", &[286, 287, 288, 289]),
+    ("Spawn people", "Quick pick, any person, count, copy the nearest, saved people, enemies", &[64, 45, 46, 44, 88, 89, 63]),
+    ("Bodyguards", "Hire bodyguards or guards, dismiss them, their clothes", &[47, 66, 48, 61, 230, 231]),
+    ("Nearby NPCs", "Nearby people, scan, command one, scenario animations", &[54, 210, 211, 212, 213, 214]),
 ];
 
 fn parent(k: usize) -> Option<usize> {
@@ -566,7 +572,7 @@ fn people() -> Vec<Entry> {
     v.into_iter().map(|x| x.1).collect()
 }
 
-const MONEY: usize = 23;
+const MONEY: usize = 8;
 static MONEY_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn rebuild(m: &mut Menu) {

@@ -882,6 +882,12 @@ const TAB_SPOONER: usize = 13;
 const SIDEBAR_TRAINER: [usize; 11] = [2, 1, 0, 3, 4, 5, 6, 7, 8, 9, TAB_SANDBOX];
 const SIDEBAR_SYSTEM: [usize; 2] = [10, 11];
 
+/// Rows the compact menu opens as a list or a text box: this panel has no list or box for them,
+/// so they stay out of its sub-tabs (People and Jason & Lucia moved them into sub-sections).
+fn dash_hidden(id: usize) -> bool {
+    matches!(id, 45 | 50 | 65 | 79 | 89 | 211 | 212)
+}
+
 fn collect_section_items(sec_idx: usize) -> Vec<usize> {
     let mut out = Vec::new();
     for &item in SECTIONS[sec_idx].2 {
@@ -889,12 +895,12 @@ fn collect_section_items(sec_idx: usize) -> Vec<usize> {
             let sub_k = item - SUB;
             if sub_k < SECTIONS.len() {
                 for &sub_item in SECTIONS[sub_k].2 {
-                    if sub_item < SUB {
+                    if sub_item < SUB && !dash_hidden(sub_item) {
                         out.push(sub_item);
                     }
                 }
             }
-        } else {
+        } else if !dash_hidden(item) {
             out.push(item);
         }
     }
@@ -908,6 +914,7 @@ fn sub_sections_of(sec_idx: usize) -> Vec<usize> {
         .copied()
         .filter(|&i| i >= SUB && (i - SUB) < SECTIONS.len())
         .map(|i| i - SUB)
+        .filter(|&k| !collect_section_items(k).is_empty())
         .collect()
 }
 
@@ -2463,10 +2470,11 @@ fn paint_vehicles_tab(
         return (list_top - cy) + saved_vehs.len() as i32 * step + s(12);
     }
 
-    // Sub-tab 1 (Tuning & Controls: sections 15 + 17) or Sub-tab 2 (Looks & Garage: sections 16 + 14)
+    // Sub-tab 1 (Repair, Tuning & Controls: sections 26 + 15 + 17) or Sub-tab 2 (Looks & Garage: sections 16 + 14)
     let items: Vec<usize> = if sub_tab == 1 {
-        let mut v = collect_section_items(17);
+        let mut v = collect_section_items(26);
         v.extend(collect_section_items(15));
+        v.extend(collect_section_items(17));
         v
     } else {
         let mut v = collect_section_items(16);
