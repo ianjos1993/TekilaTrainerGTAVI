@@ -4763,6 +4763,10 @@ pub(crate) fn group_label_pub(t: &str) -> String {
     group_label(t)
 }
 
+pub(crate) fn class_rank_pub(group: &str) -> usize {
+    class_rank(group)
+}
+
 pub(crate) fn status_snapshot() -> String {
     MENU.lock().unwrap().status.clone()
 }

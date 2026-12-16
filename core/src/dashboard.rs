@@ -2302,46 +2302,46 @@ fn paint_vehicles_tab(
 
         // Dropdown overlay if open
         if veh_drop_open {
+            // Every class the catalog has, in the same order as the compact menu (it used to stop
+            // at 13 and keep catalog order, so most classes were missing here).
             let mut classes: Vec<String> = Vec::new();
             for (cls, ..) in vehicles {
                 if !classes.contains(cls) {
                     classes.push(cls.clone());
                 }
             }
+            classes.sort_by_key(|c| menu::class_rank_pub(c));
+            let mut items: Vec<Option<String>> = vec![None];
+            items.extend(classes.into_iter().map(Some));
             let item_h = s(24);
-            let max_items = 14usize.min(classes.len() + 1);
-            let dh = (max_items as i32) * item_h + s(8);
-            fill_round_rect(px, bw, bh, dx, drop_y, drop_w, dh, s(8), 0x0011_0C26, Some(CYAN));
-            let mut dy = drop_y + s(4);
-            // "All classes"
-            let ahov = hx >= dx + s(4) && hx < dx + drop_w - s(4) && hy >= dy && hy < dy + item_h;
-            if ahov || veh_class.is_none() {
-                fill_round_rect(px, bw, bh, dx + s(4), dy, drop_w - s(8), item_h, s(5), if ahov { 0x002B_1D59 } else { BG_CARD }, None);
-            }
-            texts.push(TextDraw {
-                text: if pt { "Todas as classes" } else { "All classes" }.into(),
-                rect: RECT { left: dx + s(12), top: dy, right: dx + drop_w - s(8), bottom: dy + item_h },
-                rgb: if veh_class.is_none() { CYAN } else { TEXT_HI },
-                size: 0,
-                align: DT_LEFT,
-            });
-            hits.push(HitBox { x: dx + s(4), y: dy, w: drop_w - s(8), h: item_h, action: HitAction::PickVehClass(None), tooltip: String::new(), overlay_layer: true });
-            dy += item_h;
-            for cls in classes.into_iter().take(max_items.saturating_sub(1)) {
-                let sel = veh_class == Some(cls.as_str());
-                let ihov = hx >= dx + s(4) && hx < dx + drop_w - s(4) && hy >= dy && hy < dy + item_h;
+            let cols = if items.len() > 12 { 2 } else { 1 };
+            let rows = items.len().div_ceil(cols) as i32;
+            let col_w = drop_w;
+            let panel_w = col_w * cols as i32;
+            let px0 = dx + drop_w - panel_w;
+            let dh = rows * item_h + s(8);
+            fill_round_rect(px, bw, bh, px0, drop_y, panel_w, dh, s(8), 0x0011_0C26, Some(CYAN));
+            for (n, item) in items.into_iter().enumerate() {
+                let (col, row) = ((n as i32) / rows, (n as i32) % rows);
+                let ix = px0 + col * col_w;
+                let iy = drop_y + s(4) + row * item_h;
+                let sel = veh_class == item.as_deref();
+                let ihov = hx >= ix + s(4) && hx < ix + col_w - s(4) && hy >= iy && hy < iy + item_h;
                 if ihov || sel {
-                    fill_round_rect(px, bw, bh, dx + s(4), dy, drop_w - s(8), item_h, s(5), if ihov { 0x002B_1D59 } else { BG_CARD }, None);
+                    fill_round_rect(px, bw, bh, ix + s(4), iy, col_w - s(8), item_h, s(5), if ihov { 0x002B_1D59 } else { BG_CARD }, None);
                 }
+                let label = match &item {
+                    Some(c) => menu::group_label_pub(c),
+                    None => if pt { "Todas as classes" } else { "All classes" }.into(),
+                };
                 texts.push(TextDraw {
-                    text: menu::group_label_pub(&cls),
-                    rect: RECT { left: dx + s(12), top: dy, right: dx + drop_w - s(8), bottom: dy + item_h },
+                    text: label,
+                    rect: RECT { left: ix + s(12), top: iy, right: ix + col_w - s(8), bottom: iy + item_h },
                     rgb: if sel { CYAN } else { TEXT_HI },
                     size: 0,
                     align: DT_LEFT,
                 });
-                hits.push(HitBox { x: dx + s(4), y: dy, w: drop_w - s(8), h: item_h, action: HitAction::PickVehClass(Some(cls)), tooltip: String::new(), overlay_layer: true });
-                dy += item_h;
+                hits.push(HitBox { x: ix + s(4), y: iy, w: col_w - s(8), h: item_h, action: HitAction::PickVehClass(item), tooltip: String::new(), overlay_layer: true });
             }
         }
         return (grid_top - cy) + total_rows as i32 * row_step + s(12);
