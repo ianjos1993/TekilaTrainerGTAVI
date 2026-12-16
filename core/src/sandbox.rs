@@ -615,7 +615,7 @@ pub fn drain_worker(g: &Game) {
                 return;
             }
             let idx = (crate::spawn::random() as usize) % vehs.len();
-            let (_, _, hash, _) = vehs[idx];
+            let (_, _, _, hash, _) = vehs[idx];
             if let Some(model) = crate::spawn::model_by_hash(g, hash)
                 && let Some(ent) = crate::spawn::spawn_vehicle_real(g, model, pos, [vel[0], vel[1]])
             {

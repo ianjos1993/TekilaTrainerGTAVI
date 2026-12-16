@@ -411,7 +411,7 @@ L3177|-2414.8|-5896.6|0|Towns|Key Lento|Shops||Flip Flop House|Key Lento
 L875|-2004.1|-5189.8|0|Towns|Key Lento|Services||Hamilton Private Health Clinic|Dolphin Dr, Key Lento
 L503|-1906.0|-5389.6|0|Towns|Key Lento|Homes & Apartments||Heder's Residence|Key Lento
 L1337|-2295.6|-5552.6|0|Towns|Key Lento|Nature & Landmarks||Intersection|Key Lento
-L4394|-2005.8|-5709.9|0|Towns|Key Lento|Nature & Landmarks||Island Dreams Boat Charters|Key Lento
+L4394|-2005.8|-5709.9|0|Towns|Key Lento|Nature & Landmarks||Island Dreams Boat Charters (Sea Enchantress: kit de mergulho / scuba gear)|Key Lento
 L266|-2351.5|-5530.0|0|Towns|Key Lento|Homes & Apartments|enterable|Jason's House|Key Lento
 L876|-1968.4|-5220.7|0|Towns|Key Lento|Emergency & Government||Key Lento Fire Dept|Dolphin Dr, Key Lento
 L328|-2582.2|-5782.2|0|Towns|Key Lento|Entertainment & Leisure||Key Lento Marina Club|Key Lento

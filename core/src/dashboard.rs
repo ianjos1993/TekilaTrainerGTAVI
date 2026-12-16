@@ -47,6 +47,7 @@ enum FocusInput {
     LandmarkSearch,
     AnimSearch,
     WardrobeSearch,
+    KitName,
 }
 
 #[derive(Clone)]
@@ -78,8 +79,9 @@ pub enum DashCmd {
     SandboxResetAll,
     StepLoadoutSlot(usize, bool),
     EquipBuilderLoadout,
-    SaveBuilderLoadout,
-    SaveCurrentLoadout,
+    Profile(usize, usize),
+    SaveBuilderLoadout(String),
+    SaveCurrentLoadout(String),
     LoadBuilderFromBody,
     ClearBuilderLoadout,
     ApplySavedLoadout(usize),
@@ -104,6 +106,7 @@ enum HitAction {
     ConfirmRun(usize),
     CancelConfirm,
     ModalNoop,
+    CategoryPanel(usize),
 }
 
 #[derive(Clone)]
@@ -127,6 +130,7 @@ struct DashState {
     focus: FocusInput,
     global_q: String,
     veh_q: String,
+    kit_name: String,
     wep_q: String,
     hash_q: String,
     obj_q: String,
@@ -164,6 +168,7 @@ static STATE: Mutex<DashState> = Mutex::new(DashState {
     focus: FocusInput::None,
     global_q: String::new(),
     veh_q: String::new(),
+    kit_name: String::new(),
     wep_q: String::new(),
     hash_q: String::new(),
     obj_q: String::new(),
@@ -219,6 +224,34 @@ pub fn on_close() {
     }
 }
 
+fn category_caption(cat: WeaponIcon, pt: bool) -> &'static str {
+    let default = icons::weapon_cat_label(cat, pt);
+    if !pt { return default; }
+    static CAPTIONS: std::sync::OnceLock<std::collections::HashMap<WeaponIcon, String>> = std::sync::OnceLock::new();
+    CAPTIONS.get_or_init(|| {
+        let data = crate::log::beside("catalog-labels.tsv")
+            .and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
+        let aliases = parse_catalog_labels(&data);
+        ALL_WEAPON_CATS.iter().filter_map(|&kind| {
+            let key = format!("category:{}", icons::weapon_cat_label(kind, false)).to_lowercase();
+            aliases.get(&key).map(|v| (kind, (*v).to_string()))
+        }).collect()
+    }).get(&cat).map(String::as_str).unwrap_or(default)
+}
+
+fn parse_catalog_labels(data: &str) -> std::collections::HashMap<String, &str> {
+    data.trim_start_matches('\u{feff}').lines().filter_map(|line| {
+        let (id, label) = line.split_once('\t')?;
+        let label = label.trim();
+        let id = id.trim();
+        if id.is_empty() || id.starts_with('#') || label.is_empty() ||
+            label.chars().any(char::is_control) || label.chars().count() > 64 {
+            return None;
+        }
+        Some((id.to_lowercase(), label))
+    }).collect()
+}
+
 pub fn mark_dirty() {
     STATE.lock().unwrap().dirty = true;
 }
@@ -249,11 +282,15 @@ pub fn on_open() {
     };
     if need_weapons {
         // Runs IS_WEAPON_VALID batch filter on the script thread OUTSIDE the STATE lock.
+        let aliases = crate::log::beside("catalog-labels.tsv")
+            .and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
+        let labels = parse_catalog_labels(&aliases);
         let list: Vec<(u32, String, String, WeaponIcon)> = crate::people::weapon_catalog_list()
             .into_iter()
             .map(|(h, en, pt)| {
-                let c = icons::classify_weapon(&en);
-                (h, en, pt, c)
+                let c = icons::catalog_group(&en, &pt);
+                let label = labels.get(&en.to_lowercase()).copied().unwrap_or(&pt);
+                (h, en, label.to_owned(), c)
             })
             .collect();
         let mut st = STATE.lock().unwrap();
@@ -366,6 +403,7 @@ pub fn on_mouse_down(x: i32, y: i32, screen_x: i32, screen_y: i32, win_x: i32, w
                 FocusInput::Global => st.global_q.clear(),
                 FocusInput::Vehicle => st.veh_q.clear(),
                 FocusInput::Weapon => st.wep_q.clear(),
+                FocusInput::KitName => st.kit_name.clear(),
                 FocusInput::HashSpawn => st.hash_q.clear(),
                 FocusInput::ObjSearch => st.obj_q.clear(),
                 FocusInput::LandmarkSearch => st.landmark_q.clear(),
@@ -417,7 +455,7 @@ pub fn on_mouse_down(x: i32, y: i32, screen_x: i32, screen_y: i32, win_x: i32, w
         HitAction::CancelConfirm => {
             st.confirm_action = None;
         }
-        HitAction::ModalNoop => {}
+        HitAction::ModalNoop | HitAction::CategoryPanel(_) => {}
     }
 }
 
@@ -468,6 +506,7 @@ fn active_input_buf(st: &mut DashState) -> Option<&mut String> {
         FocusInput::Global => Some(&mut st.global_q),
         FocusInput::Vehicle => Some(&mut st.veh_q),
         FocusInput::Weapon => Some(&mut st.wep_q),
+        FocusInput::KitName => Some(&mut st.kit_name),
         FocusInput::HashSpawn => Some(&mut st.hash_q),
         FocusInput::ObjSearch => Some(&mut st.obj_q),
         FocusInput::LandmarkSearch => Some(&mut st.landmark_q),
@@ -718,8 +757,9 @@ pub fn drain_commands(g: &Game) {
             menu::set_status(tr("working...").into());
             Some(crate::people::apply_builder_loadout(g))
         }
-        DashCmd::SaveBuilderLoadout => Some(crate::people::save_builder_loadout()),
-        DashCmd::SaveCurrentLoadout => Some(crate::people::save_current_loadout()),
+        DashCmd::Profile(i, op) => Some(crate::people::profile_action(g, i, op)),
+        DashCmd::SaveBuilderLoadout(name) => Some(crate::people::save_builder_loadout(&name)),
+        DashCmd::SaveCurrentLoadout(name) => Some(crate::people::save_current_loadout(&name)),
         DashCmd::LoadBuilderFromBody => Some(crate::people::load_builder_from_carried()),
         DashCmd::ClearBuilderLoadout => Some(crate::people::clear_builder()),
         DashCmd::ApplySavedLoadout(idx) => {
@@ -880,7 +920,8 @@ struct TextDraw {
 const TAB_SANDBOX: usize = 12;
 const TAB_SPOONER: usize = 13;
 const SIDEBAR_TRAINER: [usize; 11] = [2, 1, 0, 3, 4, 5, 6, 7, 8, 9, TAB_SANDBOX];
-const SIDEBAR_SYSTEM: [usize; 2] = [10, 11];
+const TAB_SPEEDO: usize = 14;
+const SIDEBAR_SYSTEM: [usize; 3] = [10, TAB_SPEEDO, 11];
 
 /// Rows the compact menu opens as a list or a text box: this panel has no list or box for them,
 /// so they stay out of its sub-tabs (People and Jason & Lucia moved them into sub-sections).
@@ -934,6 +975,7 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         global_q,
         veh_q,
         wep_q,
+        kit_name,
         hash_q,
         obj_q,
         landmark_q,
@@ -972,6 +1014,7 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             st.global_q.clone(),
             st.veh_q.clone(),
             st.wep_q.clone(),
+            st.kit_name.clone(),
             st.hash_q.clone(),
             st.obj_q.clone(),
             st.landmark_q.clone(),
@@ -1096,7 +1139,7 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             fill_round_rect(&mut px, w, h, s(8), sy, side_w - s(16), item_h, s(7), BG_CARD, None);
         }
         texts.push(TextDraw {
-            text: tr(SECTIONS[sec_idx].0).to_string(),
+            text: tr(if sec_idx == TAB_SPEEDO { "Speedometer" } else { SECTIONS[sec_idx].0 }).to_string(),
             rect: RECT { left: s(20), top: sy, right: side_w - s(14), bottom: sy + item_h },
             rgb: if active { TEXT_HI } else if hov { 0x00E4_DCFF } else { TEXT_MID },
             size: if active { 2 } else { 1 },
@@ -1108,7 +1151,7 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             w: side_w - s(16),
             h: item_h,
             action: HitAction::Tab(sec_idx),
-            tooltip: tr(SECTIONS[sec_idx].1).to_string(),
+            tooltip: tr(if sec_idx == TAB_SPEEDO { "Speedometer" } else { SECTIONS[sec_idx].1 }).to_string(),
             overlay_layer: false,
         });
         sy += item_h + s(2);
@@ -1261,9 +1304,10 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             s,
             pt,
         )
-    } else if tab == 2 {
+    } else if tab == 2 || tab == TAB_SPEEDO {
         // VEHICLES HERO VIEW
         paint_vehicles_tab(
+            tab == TAB_SPEEDO,
             &mut px,
             w,
             h,
@@ -1305,6 +1349,7 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             scroll,
             focus,
             &wep_q,
+            &kit_name,
             wep_cat,
             wep_drop_open,
             &weapons_cache,
@@ -1418,6 +1463,11 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         align: DT_LEFT,
     });
 
+    // GDI draws text last. Keep the scroll indices and clip only earlier labels.
+    let category_clip = hits.iter().find_map(|hit| match hit.action {
+        HitAction::CategoryPanel(first) => Some((first, hit.x, hit.y, hit.w, hit.h)),
+        _ => None,
+    });
     // 6b. Confirmation modal overlay (e.g. Max out vehicle upgrades)
     let mut modal_clip: Option<(usize, i32, i32, i32, i32)> = None;
     if let Some(act_id) = confirm_action {
@@ -1565,10 +1615,14 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         for (ti, td) in texts.iter().enumerate() {
             let clipped = scroll_clip.filter(|&(t0, t1, _, _)| ti >= t0 && ti < t1);
             let modal_exc = modal_clip.filter(|&(t_start, _, _, _, _)| ti < t_start);
-            let saved = if clipped.is_some() || modal_exc.is_some() {
+            let panel = category_clip.filter(|&(first, _, _, _, _)| ti < first);
+            let saved = if clipped.is_some() || modal_exc.is_some() || panel.is_some() {
                 let sv = SaveDC(dc);
                 if let Some((_, _, cy0, cy1)) = clipped {
                     IntersectClipRect(dc, side_w + 1, cy0, w - 1, cy1);
+                }
+                if let Some((_, x, y, width, height)) = panel {
+                    ExcludeClipRect(dc, x, y, x + width, y + height);
                 }
                 if let Some((_, mx, my, mw, mh)) = modal_exc {
                     ExcludeClipRect(dc, mx, my, mx + mw, my + mh);
@@ -1784,6 +1838,7 @@ fn draw_feature_row(
 
 #[allow(clippy::too_many_arguments)]
 fn paint_vehicles_tab(
+    hud: bool,
     px: &mut [u32],
     bw: i32,
     bh: i32,
@@ -1801,7 +1856,7 @@ fn paint_vehicles_tab(
     veh_q: &str,
     veh_class: Option<&str>,
     veh_drop_open: bool,
-    vehicles: &[(String, String, u64, f32)],
+    vehicles: &[(String, String, String, u64, f32)],
     hx: i32,
     hy: i32,
     s: impl Fn(i32) -> i32,
@@ -1817,7 +1872,7 @@ fn paint_vehicles_tab(
         [("Repair", 30), ("Flip", 36), ("Enter Last", 10), ("Max Out", 33), ("Delete", 4)]
     };
     let mut qx = cx;
-    for (lbl, act_id) in quick {
+    for (lbl, act_id) in quick.into_iter().filter(|_| !hud) {
         let qw = s(92);
         let hov = hx >= qx && hx < qx + qw && hy >= y && hy < y + act_h;
         fill_round_rect(px, bw, bh, qx, y, qw, act_h, s(7), if hov { BG_CARD_HOV } else { BG_CARD }, Some(if hov { MAGENTA } else { BORDER_SUBTLE }));
@@ -1827,6 +1882,9 @@ fn paint_vehicles_tab(
     }
 
     // Speedometer Quick Toggle + Unit on right side of row 1
+    if hud {
+        texts.push(TextDraw { text: tr("Speedometer").to_string(), rect: RECT { left: cx, top: y, right: cx + cw - s(240), bottom: y + act_h }, rgb: TEXT_HI, size: 2, align: DT_LEFT });
+    }
     let speedo_on = crate::toggles::is_on(31);
     let unit_str = menu::speed_unit_label();
     let unit_w = s(56);
@@ -1851,82 +1909,8 @@ fn paint_vehicles_tab(
 
     y += act_h + s(10);
 
-    // Row 2: Sub-tabs [Spawner] [Tuning] [Aparência] [Salvos 1:1] + Quick Unlimited Nitro
-    let saved_vehs = crate::kextras::saved_vehicles_snapshot();
-    let sub_labels = if pt {
-        [
-            format!("Spawner ({})", vehicles.len()),
-            "Tuning".into(),
-            "Aparência".into(),
-            format!("Salvos ({})", saved_vehs.len()),
-        ]
-    } else {
-        [
-            format!("Spawner ({})", vehicles.len()),
-            "Tuning".into(),
-            "Looks".into(),
-            format!("Saved ({})", saved_vehs.len()),
-        ]
-    };
-    let mut sx = cx;
-    let sh = s(28);
-    for (idx, lbl) in sub_labels.iter().enumerate() {
-        let sw = s(128);
-        let active = sub_tab == idx;
-        let hov = hx >= sx && hx < sx + sw && hy >= y && hy < y + sh;
-        if active {
-            fill_round_grad(px, bw, bh, sx, y, sw, sh, s(6), MAGENTA, CORAL);
-        } else {
-            fill_round_rect(px, bw, bh, sx, y, sw, sh, s(6), if hov { BG_CARD_HOV } else { BG_PILL }, Some(BORDER_SUBTLE));
-        }
-        texts.push(TextDraw { text: lbl.clone(), rect: RECT { left: sx + s(4), top: y, right: sx + sw - s(4), bottom: y + sh }, rgb: if active { 0x00FF_FFFF } else { TEXT_MID }, size: 4, align: DT_CENTER });
-        hits.push(HitBox { x: sx, y, w: sw, h: sh, action: HitAction::SubTab(idx), tooltip: String::new(), overlay_layer: false });
-        sx += sw + s(6);
-    }
-
-    // Quick Unlimited Nitro toggle on the right of Row 2
-    let nitro_on = crate::toggles::is_on(7);
-    let nw = s(172);
-    let nx = cx + cw - nw;
-    let nhov = hx >= nx && hx < nx + nw && hy >= y && hy < y + sh;
-    fill_round_rect(
-        px,
-        bw,
-        bh,
-        nx,
-        y,
-        nw,
-        sh,
-        s(7),
-        if nhov { BG_CARD_HOV } else { BG_CARD },
-        Some(if nitro_on || nhov { CYAN } else { BORDER_SUBTLE }),
-    );
-    texts.push(TextDraw {
-        text: if pt { "Nitro infinito" } else { "Unlimited Nitro" }.into(),
-        rect: RECT { left: nx + s(10), top: y, right: nx + nw - s(64), bottom: y + sh },
-        rgb: if nitro_on { CYAN } else { TEXT_HI },
-        size: 0,
-        align: DT_LEFT,
-    });
-    draw_pill_toggle(px, bw, bh, texts, nx + nw - s(62), y + s(4), s(56), sh - s(8), nitro_on, &s);
-    hits.push(HitBox {
-        x: nx,
-        y,
-        w: nw,
-        h: sh,
-        action: HitAction::Cmd(DashCmd::RunAction(TOGGLE + 7)),
-        tooltip: if pt {
-            "Instala e mantém o nitro do veículo sempre cheio (infinito)".into()
-        } else {
-            "Fits nitrous kit and keeps vehicle nitrous always full".into()
-        },
-        overlay_layer: false,
-    });
-
-    y += sh + s(10);
-
     // A real rendered preview keeps the style selector easy to compare without entering the game.
-    if sub_tab == 1 {
+    if hud {
         // Taller models (dual gauges) need a portrait preview area; the old 154px
         // card crushed them into an unreadable thumbnail.
         let ph = s(250);
@@ -2183,10 +2167,84 @@ fn paint_vehicles_tab(
                 }
             }
         }
-        y += ph + s(10);
+        return 0;
     }
 
 
+
+    // Row 2: Sub-tabs [Spawner] [Tuning] [Aparência] [Salvos 1:1] + Quick Unlimited Nitro
+    let saved_vehs = crate::kextras::saved_vehicles_snapshot();
+    let sub_labels = if pt {
+        [
+            format!("Spawner ({})", vehicles.len()),
+            "Tuning".into(),
+            "Aparência".into(),
+            format!("Salvos ({})", saved_vehs.len()),
+        ]
+    } else {
+        [
+            format!("Spawner ({})", vehicles.len()),
+            "Tuning".into(),
+            "Looks".into(),
+            format!("Saved ({})", saved_vehs.len()),
+        ]
+    };
+    let mut sx = cx;
+    let sh = s(28);
+    for (idx, lbl) in sub_labels.iter().enumerate() {
+        let sw = s(128);
+        let active = sub_tab == idx;
+        let hov = hx >= sx && hx < sx + sw && hy >= y && hy < y + sh;
+        if active {
+            fill_round_grad(px, bw, bh, sx, y, sw, sh, s(6), MAGENTA, CORAL);
+        } else {
+            fill_round_rect(px, bw, bh, sx, y, sw, sh, s(6), if hov { BG_CARD_HOV } else { BG_PILL }, Some(BORDER_SUBTLE));
+        }
+        texts.push(TextDraw { text: lbl.clone(), rect: RECT { left: sx + s(4), top: y, right: sx + sw - s(4), bottom: y + sh }, rgb: if active { 0x00FF_FFFF } else { TEXT_MID }, size: 4, align: DT_CENTER });
+        hits.push(HitBox { x: sx, y, w: sw, h: sh, action: HitAction::SubTab(idx), tooltip: String::new(), overlay_layer: false });
+        sx += sw + s(6);
+    }
+
+    // Quick Unlimited Nitro toggle on the right of Row 2
+    let nitro_on = crate::toggles::is_on(7);
+    let nw = s(172);
+    let nx = cx + cw - nw;
+    let nhov = hx >= nx && hx < nx + nw && hy >= y && hy < y + sh;
+    fill_round_rect(
+        px,
+        bw,
+        bh,
+        nx,
+        y,
+        nw,
+        sh,
+        s(7),
+        if nhov { BG_CARD_HOV } else { BG_CARD },
+        Some(if nitro_on || nhov { CYAN } else { BORDER_SUBTLE }),
+    );
+    texts.push(TextDraw {
+        text: if pt { "Nitro infinito" } else { "Unlimited Nitro" }.into(),
+        rect: RECT { left: nx + s(10), top: y, right: nx + nw - s(64), bottom: y + sh },
+        rgb: if nitro_on { CYAN } else { TEXT_HI },
+        size: 0,
+        align: DT_LEFT,
+    });
+    draw_pill_toggle(px, bw, bh, texts, nx + nw - s(62), y + s(4), s(56), sh - s(8), nitro_on, &s);
+    hits.push(HitBox {
+        x: nx,
+        y,
+        w: nw,
+        h: sh,
+        action: HitAction::Cmd(DashCmd::RunAction(TOGGLE + 7)),
+        tooltip: if pt {
+            "Instala e mantém o nitro do veículo sempre cheio (infinito)".into()
+        } else {
+            "Fits nitrous kit and keeps vehicle nitrous always full".into()
+        },
+        overlay_layer: false,
+    });
+
+    y += sh + s(10);
 
     if sub_tab == 0 {
         // Search box + Class Filter dropdown
@@ -2220,18 +2278,14 @@ fn paint_vehicles_tab(
         let drop_y = y + bar_h + s(4);
         y += bar_h + s(10);
 
-        // Filter vehicles
-        let ql = veh_q.to_ascii_lowercase();
-        let filtered: Vec<&(String, String, u64, f32)> = vehicles
+        // Filter vehicles (matches display name, internal model name, and class)
+        let filtered: Vec<&(String, String, String, u64, f32)> = vehicles
             .iter()
-            .filter(|(cls, name, _, _)| {
+            .filter(|(cls, model, display, _, _)| {
                 if let Some(want) = veh_class && cls != want {
                     return false;
                 }
-                if ql.is_empty() {
-                    return true;
-                }
-                name.to_ascii_lowercase().contains(&ql) || cls.to_ascii_lowercase().contains(&ql) || menu::group_label_pub(cls).to_ascii_lowercase().contains(&ql)
+                menu::vehicle_matches_query(cls, model, display, veh_q)
             })
             .collect();
 
@@ -2258,7 +2312,7 @@ fn paint_vehicles_tab(
         let total_rows = (filtered.len() + 1) / 2;
         let t_start = texts.len();
 
-        for (idx, (cls, name, hash, size)) in filtered.iter().enumerate() {
+        for (idx, (cls, model, display, hash, size)) in filtered.iter().enumerate() {
             let row = idx / 2;
             let col = idx % 2;
             let card_y = grid_top + row as i32 * row_step - scroll;
@@ -2271,25 +2325,30 @@ fn paint_vehicles_tab(
             let hov = !veh_drop_open && hx >= card_x && hx < card_x + col_w && hy >= vis_y0 && hy < vis_y1;
             fill_round_rect_clip(px, bw, bh, grid_top, clip_bot, card_x, card_y, col_w, card_h, s(8), if hov { BG_CARD_HOV } else { BG_CARD }, Some(if hov { BORDER_GLOW } else { BORDER_SUBTLE }));
 
-            // Icon box
+            // Icon box (keeps internal model identifier for accurate silhouette/icon matching)
             let ix = card_x + s(7);
             let iy = card_y + s(6);
             let iw = s(76);
             let ih = card_h - s(12);
             fill_round_rect_clip(px, bw, bh, grid_top, clip_bot, ix, iy, iw, ih, s(6), 0x000D_0920, Some(if hov { CYAN } else { 0x0024_1B47 }));
-            let vicon: VehicleIcon = icons::vehicle_icon_for_class(cls, name);
-            icons::draw_vehicle_icon(px, bw, bh, grid_top, clip_bot, vicon, name, ix, iy, iw, ih, hov);
+            let vicon: VehicleIcon = icons::vehicle_icon_for_class(cls, model);
+            icons::draw_vehicle_icon(px, bw, bh, grid_top, clip_bot, vicon, model, ix, iy, iw, ih, hov);
 
-            let pretty = icons::pretty_vehicle_name(name);
+            let cls_label = menu::group_label_pub(cls);
+            let sub_line = if display.eq_ignore_ascii_case(model) {
+                cls_label.clone()
+            } else {
+                format!("{cls_label} · {model}")
+            };
             texts.push(TextDraw {
-                text: pretty.clone(),
+                text: display.clone(),
                 rect: RECT { left: ix + iw + s(10), top: card_y + s(8), right: card_x + col_w - s(10), bottom: card_y + s(30) },
                 rgb: if hov { 0x00FF_FFFF } else { TEXT_HI },
                 size: 2,
                 align: DT_LEFT,
             });
             texts.push(TextDraw {
-                text: menu::group_label_pub(cls),
+                text: sub_line,
                 rect: RECT { left: ix + iw + s(10), top: card_y + s(29), right: card_x + col_w - s(10), bottom: card_y + card_h - s(6) },
                 rgb: if hov { CYAN } else { TEXT_MID },
                 size: 0,
@@ -2300,8 +2359,12 @@ fn paint_vehicles_tab(
                 y: vis_y0,
                 w: col_w,
                 h: (vis_y1 - vis_y0).max(0),
-                action: HitAction::Cmd(DashCmd::SpawnVehicle { name: name.clone(), hash: *hash, size: *size }),
-                tooltip: if pt { format!("Spawnar {pretty} ({})", menu::group_label_pub(cls)) } else { format!("Spawn {pretty} ({})", menu::group_label_pub(cls)) },
+                action: HitAction::Cmd(DashCmd::SpawnVehicle { name: display.clone(), hash: *hash, size: *size }),
+                tooltip: if pt {
+                    format!("Spawnar {display} [{model}] ({cls_label})")
+                } else {
+                    format!("Spawn {display} [{model}] ({cls_label})")
+                },
                 overlay_layer: false,
             });
         }
@@ -2327,6 +2390,8 @@ fn paint_vehicles_tab(
             let panel_w = col_w * cols as i32;
             let px0 = dx + drop_w - panel_w;
             let dh = rows * item_h + s(8);
+            hits.push(HitBox { x: px0, y: drop_y, w: panel_w, h: dh, action: HitAction::CategoryPanel(texts.len()), tooltip: String::new(), overlay_layer: true });
+            fill_round_rect(px, bw, bh, px0, drop_y + s(3), panel_w, dh, s(8), 0x0006_0412, None);
             fill_round_rect(px, bw, bh, px0, drop_y, panel_w, dh, s(8), 0x0011_0C26, Some(CYAN));
             for (n, item) in items.into_iter().enumerate() {
                 let (col, row) = ((n as i32) / rows, (n as i32) % rows);
@@ -2516,6 +2581,7 @@ fn paint_weapons_tab(
     scroll: i32,
     focus: FocusInput,
     wep_q: &str,
+    kit_name: &str,
     wep_cat: Option<WeaponIcon>,
     wep_drop_open: bool,
     weapons: &[(u32, String, String, WeaponIcon)],
@@ -2620,7 +2686,7 @@ fn paint_weapons_tab(
     if sub_tab == 0 {
         // Search + Category Filter Dropdown
         let bar_h = s(32);
-        let drop_w = s(180);
+        let drop_w = s(212);
         let search_w = cw - drop_w - s(10);
         let s_active = focus == FocusInput::Weapon;
         fill_round_rect(px, bw, bh, cx, y, search_w, bar_h, s(7), BG_INPUT, Some(if s_active { CYAN } else { BORDER_SUBTLE }));
@@ -2642,7 +2708,7 @@ fn paint_weapons_tab(
         let dx = cx + search_w + s(10);
         let dhov = hx >= dx && hx < dx + drop_w && hy >= y && hy < y + bar_h;
         fill_round_rect(px, bw, bh, dx, y, drop_w, bar_h, s(7), if dhov || wep_drop_open { BG_CARD_HOV } else { BG_CARD }, Some(if wep_drop_open { CYAN } else { BORDER_SUBTLE }));
-        let cat_lbl = wep_cat.map(|c| icons::weapon_cat_label(c, pt)).unwrap_or(if pt { "Todas categorias" } else { "All categories" });
+        let cat_lbl = wep_cat.map(|c| category_caption(c, pt)).unwrap_or(if pt { "Todas as categorias" } else { "All categories" });
         texts.push(TextDraw { text: format!("{cat_lbl}  ▾"), rect: RECT { left: dx + s(10), top: y, right: dx + drop_w - s(8), bottom: y + bar_h }, rgb: TEXT_HI, size: 0, align: DT_LEFT });
         hits.push(HitBox { x: dx, y, w: drop_w, h: bar_h, action: HitAction::ToggleWepCatDrop, tooltip: if pt { "Filtrar por tipo de arma".into() } else { "Filter by weapon category".into() }, overlay_layer: false });
 
@@ -2659,8 +2725,8 @@ fn paint_weapons_tab(
                     *hash,
                     en,
                     pt_n,
-                    icons::weapon_cat_label(*cat, false),
-                    icons::weapon_cat_label(*cat, true),
+                    category_caption(*cat, false),
+                    category_caption(*cat, true),
                     wep_q,
                 )
             })
@@ -2709,12 +2775,13 @@ fn paint_weapons_tab(
             let iy = card_y + s(6);
             let iw = s(76);
             let ih = card_h - s(12);
-            fill_round_rect_clip(px, bw, bh, grid_top, clip_bot, ix, iy, iw, ih, s(6), 0x000D_0920, Some(if hov { CYAN } else { 0x0024_1B47 }));
-            icons::draw_weapon_icon(px, bw, bh, grid_top, clip_bot, *cat, en, *hash, ix, iy, iw, ih, hov);
+            let text_x = if icons::draw_weapon_icon(px, bw, bh, grid_top, clip_bot, *hash, ix, iy, iw, ih) {
+                ix + iw + s(10)
+            } else { ix + s(4) };
 
             let disp = if pt { pt_n } else { en };
             let alt_hint = crate::people::weapon_alt_hint(en, pt_n, pt);
-            let cat_str = icons::weapon_cat_label(*cat, pt);
+            let cat_str = category_caption(*cat, pt);
             let sub_line = if alt_hint.is_empty() {
                 cat_str.to_string()
             } else {
@@ -2723,14 +2790,14 @@ fn paint_weapons_tab(
 
             texts.push(TextDraw {
                 text: disp.clone(),
-                rect: RECT { left: ix + iw + s(10), top: card_y + s(7), right: card_x + col_w - s(10), bottom: card_y + s(29) },
+                rect: RECT { left: text_x, top: card_y + s(7), right: card_x + col_w - s(10), bottom: card_y + s(29) },
                 rgb: if hov { 0x00FF_FFFF } else { TEXT_HI },
                 size: 2,
                 align: DT_LEFT,
             });
             texts.push(TextDraw {
                 text: sub_line,
-                rect: RECT { left: ix + iw + s(10), top: card_y + s(28), right: card_x + col_w - s(10), bottom: card_y + card_h - s(6) },
+                rect: RECT { left: text_x, top: card_y + s(28), right: card_x + col_w - s(10), bottom: card_y + card_h - s(6) },
                 rgb: if hov { CYAN } else { TEXT_MID },
                 size: 0,
                 align: DT_LEFT,
@@ -2748,8 +2815,10 @@ fn paint_weapons_tab(
         *scroll_clip = Some((t_start, texts.len(), grid_top, clip_bot));
 
         if wep_drop_open {
-            let item_h = s(24);
+            let item_h = s(22).min((clip_bot - drop_y - s(8)) / (ALL_WEAPON_CATS.len() as i32 + 1));
             let dh = (ALL_WEAPON_CATS.len() as i32 + 1) * item_h + s(8);
+            hits.push(HitBox { x: dx, y: drop_y, w: drop_w, h: dh, action: HitAction::CategoryPanel(texts.len()), tooltip: String::new(), overlay_layer: true });
+            fill_round_rect(px, bw, bh, dx, drop_y + s(3), drop_w, dh, s(8), 0x0006_0412, None);
             fill_round_rect(px, bw, bh, dx, drop_y, drop_w, dh, s(8), 0x0011_0C26, Some(CYAN));
             let mut dy = drop_y + s(4);
             let ahov = hx >= dx + s(4) && hx < dx + drop_w - s(4) && hy >= dy && hy < dy + item_h;
@@ -2757,7 +2826,7 @@ fn paint_weapons_tab(
                 fill_round_rect(px, bw, bh, dx + s(4), dy, drop_w - s(8), item_h, s(5), if ahov { 0x002B_1D59 } else { BG_CARD }, None);
             }
             texts.push(TextDraw {
-                text: if pt { "Todas categorias" } else { "All categories" }.into(),
+                text: if pt { "Todas as categorias" } else { "All categories" }.into(),
                 rect: RECT { left: dx + s(12), top: dy, right: dx + drop_w - s(8), bottom: dy + item_h },
                 rgb: if wep_cat.is_none() { CYAN } else { TEXT_HI },
                 size: 0,
@@ -2772,7 +2841,7 @@ fn paint_weapons_tab(
                     fill_round_rect(px, bw, bh, dx + s(4), dy, drop_w - s(8), item_h, s(5), if ihov { 0x002B_1D59 } else { BG_CARD }, None);
                 }
                 texts.push(TextDraw {
-                    text: icons::weapon_cat_label(cat, pt).into(),
+                    text: format!("{}  ({})", category_caption(cat, pt), weapons.iter().filter(|w| w.3 == cat).count()),
                     rect: RECT { left: dx + s(12), top: dy, right: dx + drop_w - s(8), bottom: dy + item_h },
                     rgb: if sel { CYAN } else { TEXT_HI },
                     size: 0,
@@ -2787,7 +2856,9 @@ fn paint_weapons_tab(
 
     // Sub-tab 1: 6-Slot Body Loadout Builder + Carried Summary + Saved Loadouts (Kerosene-style + Auto Suppressor!)
     if sub_tab == 1 {
-        let list_top = y;
+        draw_search_input(px, bw, bh, texts, hits, cx, y, cw, s(32), focus,
+            FocusInput::KitName, kit_name, tr("Loadout name (optional)"), &s);
+        let list_top = y + s(40);
         let mut cy_cur = list_top - scroll;
         let t_start = texts.len();
 
@@ -2875,8 +2946,8 @@ fn paint_weapons_tab(
             let vis_y1 = (cy_cur + abh).min(clip_bot);
             let btns: [(&str, DashCmd, bool); 5] = [
                 (if pt { "Equipar Loadout" } else { "Equip Loadout" }, DashCmd::EquipBuilderLoadout, true),
-                (if pt { "Salvar Builder" } else { "Save Builder" }, DashCmd::SaveBuilderLoadout, false),
-                (if pt { "Salvar atual" } else { "Save Carried" }, DashCmd::SaveCurrentLoadout, false),
+                (if pt { "Salvar Builder" } else { "Save Builder" }, DashCmd::SaveBuilderLoadout(kit_name.to_owned()), false),
+                (if pt { "Salvar atual" } else { "Save Carried" }, DashCmd::SaveCurrentLoadout(kit_name.to_owned()), false),
                 (if pt { "Ler do corpo" } else { "From Body" }, DashCmd::LoadBuilderFromBody, false),
                 (if pt { "Limpar" } else { "Clear" }, DashCmd::ClearBuilderLoadout, false),
             ];
@@ -2895,6 +2966,32 @@ fn paint_weapons_tab(
             }
         }
         cy_cur += abh + s(12);
+
+        let labels = if pt { ["Salvar", "Carregar", "Editar", "Restaurar"] }
+                     else { ["Save", "Load", "Edit", "Restore"] };
+        let tips = if pt { ["Salvar os seis campos neste perfil", "Aplicar o perfil salvo", "Abrir no editor", "Abrir a versão anterior no editor"] }
+                   else { ["Save editor slots to profile", "Apply saved profile", "Open in editor", "Open previous version in editor"] };
+        for (i, name) in crate::people::profile_names(pt).into_iter().enumerate() {
+            let h = s(34);
+            let top = cy_cur.max(list_top);
+            let bot = (cy_cur + h).min(clip_bot);
+            if bot > top {
+                let step = s(90);
+                let start = cx + cw - step * 4;
+                fill_round_rect_clip(px,bw,bh,list_top,clip_bot,cx,cy_cur,cw,h,s(6),BG_CARD,Some(BORDER_SUBTLE));
+                texts.push(TextDraw { text:name.into(), rect:RECT {left:cx+s(10),top:cy_cur,right:start-s(4),bottom:cy_cur+h},rgb:TEXT_HI,size:1,align:DT_LEFT });
+                for (op, label) in labels.iter().enumerate() {
+                    let x = start + step * op as i32;
+                    let w = step - s(4);
+                    let hover = hx >= x && hx < x+w && hy >= top && hy < bot;
+                    fill_round_rect_clip(px,bw,bh,list_top,clip_bot,x,cy_cur+s(3),w,h-s(6),s(5),BG_PILL,Some(if hover {CYAN} else {BORDER_SUBTLE}));
+                    texts.push(TextDraw {text:(*label).into(), rect:RECT {left:x,top:cy_cur,right:x+w,bottom:cy_cur+h},rgb:if hover {CYAN} else {TEXT_HI},size:4,align:DT_CENTER});
+                    hits.push(HitBox {x,y:top,w,h:bot-top,action:HitAction::Cmd(DashCmd::Profile(i,op)),tooltip:tips[op].into(),overlay_layer:false});
+                }
+            }
+            cy_cur += h + s(5);
+        }
+        cy_cur += s(8);
 
         // Saved Loadouts list (tekila-loadouts.ini)
         if cy_cur + s(20) > list_top && cy_cur < clip_bot {
@@ -3900,15 +3997,7 @@ fn paint_generic_section(
         SubKind::Direct => {}
     }
 
-    let mut active_items = direct;
-
-    // In Camera & HUD (tab 10), prepend Speedometer + Unit + Style + Position right at the top!
-    if tab == 10 {
-        active_items.insert(0, 238);
-        active_items.insert(0, 237);
-        active_items.insert(0, 203);
-        active_items.insert(0, TOGGLE + 31);
-    }
+    let active_items = direct;
 
     let list_top = y;
     let row_h = s(42);
@@ -3943,7 +4032,7 @@ fn paint_global_search(
     clip_bot: i32,
     scroll: i32,
     q: &str,
-    vehicles: &[(String, String, u64, f32)],
+    vehicles: &[(String, String, String, u64, f32)],
     weapons: &[(u32, String, String, WeaponIcon)],
     hx: i32,
     hy: i32,
@@ -3956,14 +4045,18 @@ fn paint_global_search(
     let step = row_h + s(7);
     let t_start = texts.len();
 
-    // 1. Matching vehicles (up to 16)
-    let vhits: Vec<_> = vehicles.iter().filter(|(cls, n, _, _)| n.to_ascii_lowercase().contains(&ql) || cls.to_ascii_lowercase().contains(&ql) || menu::group_label_pub(cls).to_ascii_lowercase().contains(&ql)).take(16).collect();
+    // 1. Matching vehicles (up to 16; matches display name, internal model name, and class)
+    let vhits: Vec<_> = vehicles
+        .iter()
+        .filter(|(cls, model, display, _, _)| menu::vehicle_matches_query(cls, model, display, q))
+        .take(16)
+        .collect();
     if !vhits.is_empty() {
         if y + s(20) > clip_top && y < clip_bot {
             texts.push(TextDraw { text: if pt { format!("VEÍCULOS ({})", vhits.len()) } else { format!("VEHICLES ({})", vhits.len()) }, rect: RECT { left: cx, top: y, right: cx + cw, bottom: y + s(20) }, rgb: CYAN, size: 4, align: DT_LEFT });
         }
         y += s(24);
-        for (cls, name, hash, size) in vhits {
+        for (cls, model, display, hash, size) in vhits {
             if y + row_h > clip_top && y < clip_bot {
                 let vis_y0 = y.max(clip_top);
                 let vis_y1 = (y + row_h).min(clip_bot);
@@ -3973,11 +4066,16 @@ fn paint_global_search(
                 let iy = y + s(6);
                 let iw = s(48);
                 let ih = row_h - s(12);
-                icons::draw_vehicle_icon(px, bw, bh, clip_top, clip_bot, icons::vehicle_icon_for_class(cls, name), name, ix, iy, iw, ih, hov);
-                let pretty = icons::pretty_vehicle_name(name);
-                texts.push(TextDraw { text: format!("{pretty}  ·  {}", menu::group_label_pub(cls)), rect: RECT { left: ix + iw + s(10), top: y, right: cx + cw - s(90), bottom: y + row_h }, rgb: TEXT_HI, size: 2, align: DT_LEFT });
+                icons::draw_vehicle_icon(px, bw, bh, clip_top, clip_bot, icons::vehicle_icon_for_class(cls, model), model, ix, iy, iw, ih, hov);
+                let cls_lbl = menu::group_label_pub(cls);
+                let row_txt = if display.eq_ignore_ascii_case(model) {
+                    format!("{display}  ·  {cls_lbl}")
+                } else {
+                    format!("{display} ({model})  ·  {cls_lbl}")
+                };
+                texts.push(TextDraw { text: row_txt, rect: RECT { left: ix + iw + s(10), top: y, right: cx + cw - s(90), bottom: y + row_h }, rgb: TEXT_HI, size: 2, align: DT_LEFT });
                 texts.push(TextDraw { text: if pt { "Spawnar" } else { "Spawn" }.into(), rect: RECT { left: cx + cw - s(84), top: y, right: cx + cw - s(10), bottom: y + row_h }, rgb: CYAN, size: 0, align: DT_RIGHT });
-                hits.push(HitBox { x: cx, y: vis_y0, w: cw, h: (vis_y1 - vis_y0).max(0), action: HitAction::Cmd(DashCmd::SpawnVehicle { name: name.clone(), hash: *hash, size: *size }), tooltip: pretty, overlay_layer: false });
+                hits.push(HitBox { x: cx, y: vis_y0, w: cw, h: (vis_y1 - vis_y0).max(0), action: HitAction::Cmd(DashCmd::SpawnVehicle { name: display.clone(), hash: *hash, size: *size }), tooltip: format!("{display} [{model}]"), overlay_layer: false });
             }
             y += step;
         }
@@ -3992,8 +4090,8 @@ fn paint_global_search(
                 *hash,
                 en,
                 pt_n,
-                icons::weapon_cat_label(*cat, false),
-                icons::weapon_cat_label(*cat, true),
+                category_caption(*cat, false),
+                category_caption(*cat, true),
                 q,
             )
         })
@@ -4014,15 +4112,17 @@ fn paint_global_search(
                 let iy = y + s(6);
                 let iw = s(48);
                 let ih = row_h - s(12);
-                icons::draw_weapon_icon(px, bw, bh, clip_top, clip_bot, *cat, en, *hash, ix, iy, iw, ih, hov);
+                let text_x = if icons::draw_weapon_icon(px, bw, bh, clip_top, clip_bot, *hash, ix, iy, iw, ih) {
+                    ix + iw + s(10)
+                } else { ix + s(4) };
                 let disp = if pt { pt_n } else { en };
                 let alt_hint = crate::people::weapon_alt_hint(en, pt_n, pt);
                 let label = if alt_hint.is_empty() {
-                    format!("{disp}  ·  {}", icons::weapon_cat_label(*cat, pt))
+                    format!("{disp}  ·  {}", category_caption(*cat, pt))
                 } else {
-                    format!("{disp}  ·  {alt_hint}  ·  {}", icons::weapon_cat_label(*cat, pt))
+                    format!("{disp}  ·  {alt_hint}  ·  {}", category_caption(*cat, pt))
                 };
-                texts.push(TextDraw { text: label, rect: RECT { left: ix + iw + s(10), top: y, right: cx + cw - s(90), bottom: y + row_h }, rgb: TEXT_HI, size: 2, align: DT_LEFT });
+                texts.push(TextDraw { text: label, rect: RECT { left: text_x, top: y, right: cx + cw - s(90), bottom: y + row_h }, rgb: TEXT_HI, size: 2, align: DT_LEFT });
                 texts.push(TextDraw { text: if pt { "Equipar" } else { "Equip" }.into(), rect: RECT { left: cx + cw - s(84), top: y, right: cx + cw - s(10), bottom: y + row_h }, rgb: CYAN, size: 0, align: DT_RIGHT });
                 hits.push(HitBox { x: cx, y: vis_y0, w: cw, h: (vis_y1 - vis_y0).max(0), action: HitAction::Cmd(DashCmd::GiveWeapon { hash: *hash, name: disp.clone() }), tooltip: if pt { format!("{pt_n} ({en})") } else { format!("{en} ({pt_n})") }, overlay_layer: false });
             }
@@ -4055,6 +4155,22 @@ mod tests {
     use super::*;
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn catalog_labels_ignore_blank_or_invalid_rows() {
+        let names = parse_catalog_labels("# comment\nExample\tModelo A\nOther\t\nBad\tx\ty");
+        assert_eq!(names.len(), 1);
+        assert_eq!(names["example"], "Modelo A");
+    }
+
+    #[test]
+    fn dropdown_blocks_clicks_through_padding() {
+        let area = |action, overlay_layer| HitBox {
+            x: 10, y: 10, w: 80, h: 60, action, overlay_layer, tooltip: String::new()
+        };
+        let hits = [area(HitAction::Close, false), area(HitAction::CategoryPanel(3), true)];
+        assert!(matches!(find_hit(&hits, 11, 11).unwrap().action, HitAction::CategoryPanel(3)));
+    }
 
     #[test]
     fn max_upgrades_requires_confirmation_and_supports_cancel_and_confirm() {
@@ -4113,6 +4229,7 @@ mod tests {
         let _guard = TEST_LOCK.lock().unwrap();
         let views = [
             (TAB_SANDBOX, 0usize),
+            (TAB_SPEEDO, 0),
             (1, 0), // Weapons -> Arsenal (117)
             (1, 1), // Weapons -> Loadouts (6 slots)
             (1, 2), // Weapons -> Bullets & Options

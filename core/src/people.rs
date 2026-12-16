@@ -742,7 +742,7 @@ pub const CONFIRMED_WEAPONS: [(u32, &str, &str); 117] = [
     (0x6370_1876, "Duke 1922 (Service Pistol)", "Duke 1922 (Pistola de Serviço)"),
     (0x9FCA_D864, "Schlamm DRX (Tactical Pistol)", "Schlamm DRX (Pistola Tática)"),
     (0xCECD_88AB, "Arras Flasher (Flare Pistol)", "Arras Flasher (Pistola Sinalizadora)"),
-    (0xF591_E1D5, "Coil Shocker (Stun Gun)", "Coil Shocker (Arma de Choque / Taser)"),
+    (0xF591_E1D5, "Coil Shocker (Stun Gun)", "Coil Shocker (Taser / Arma de Choque)"),
     // Revolvers
     (0xB094_2FB7, "Hawk & Little .38 (Revolver)", "Hawk & Little .38 (Revólver)"),
     (0x40C2_BFB8, "Wortham WCR1 (Compact Revolver)", "Wortham WCR1 (Revólver Compacto)"),
@@ -755,7 +755,7 @@ pub const CONFIRMED_WEAPONS: [(u32, &str, &str); 117] = [
     (0x9A60_5B86, "Hillinger Boomer (Compact Launcher)", "Hillinger Boomer (Lança-Granadas Compacto)"),
     (0x7115_D13A, "Deever Tech GLR40 (Grenade Launcher)", "Deever Tech GLR40 (Lança-Granadas)"),
     (0x1FEF_3CBD, "Hauners H-AT (RPG Launcher)", "Hauners H-AT (Lança-Foguetes RPG)"),
-    (0x9C77_67FE, "Arras Bullhead (Speargun Launcher)", "Arras Bullhead (Lança-Arpão)"),
+    (0x9C77_67FE, "Arras Bullhead (Speargun Launcher)", "Arras Bullhead (Arpão)"),
     // Melee & Tools (47)
     (0x4969_611C, "Combat Knife (Melee)", "Faca de Combate (Corpo a Corpo)"),
     (0x6B99_2EEE, "Hunting Knife (Melee)", "Faca de Caça (Corpo a Corpo)"),
@@ -792,27 +792,27 @@ pub const CONFIRMED_WEAPONS: [(u32, &str, &str); 117] = [
     (0xFB1F_3128, "Shovel (Melee)", "Pá (Corpo a Corpo)"),
     (0x44B3_E022, "Spade (Melee)", "Pá de Corte (Corpo a Corpo)"),
     (0x7B80_6ACE, "Tennis Racket (Melee)", "Raquete de Tênis (Corpo a Corpo)"),
-    (0x0208_AC5F, "Golf Club (Melee)", "Taco de Golfe (Corpo a Corpo)"),
-    (0x1D1E_ABBB, "Golf Club #2 (Melee)", "Taco de Golfe #2 (Corpo a Corpo)"),
-    (0x2B14_D923, "Golf Club #3 (Melee)", "Taco de Golfe #3 (Corpo a Corpo)"),
-    (0x6D3C_24F6, "Golf Club #4 (Melee)", "Taco de Golfe #4 (Corpo a Corpo)"),
-    (0x74FB_F8D2, "Golf Club #5 (Melee)", "Taco de Golfe #5 (Corpo a Corpo)"),
-    (0x6B44_EFE1, "Golf Driver (Melee)", "Taco de Golfe Driver (Corpo a Corpo)"),
-    (0xC85C_8AB8, "Golf Iron (Melee)", "Taco de Golfe Ferro (Corpo a Corpo)"),
-    (0x2874_E26D, "Golf Putter (Melee)", "Taco de Golfe Putter (Corpo a Corpo)"),
-    (0x5B5C_4885, "Mini Putter (Melee)", "Mini Taco de Golfe (Corpo a Corpo)"),
-    (0x83B3_9584, "Golf Wedge (Melee)", "Taco de Golfe Wedge (Corpo a Corpo)"),
-    (0xEBA4_BBDE, "Flashlight (Melee)", "Lanterna (Corpo a Corpo)"),
-    (0xCCCA_787D, "Fishing Rod (Melee)", "Vara de Pesca (Corpo a Corpo)"),
-    (0x9B1C_613C, "Binoculars (Melee)", "Binóculos (Ferramenta)"),
-    (0xA602_3444, "Camera (Melee)", "Câmera (Ferramenta)"),
-    (0xD17E_2826, "Metal Detector (Melee)", "Detector de Metais (Ferramenta)"),
+    (0x0208_AC5F, "Golf Driver (Melee)", "Taco de Golfe Driver (Corpo a Corpo)"),
+    (0x1D1E_ABBB, "Golf Putter (Melee)", "Taco de Golfe Putter (Corpo a Corpo)"),
+    (0x2B14_D923, "Golf Iron (Melee)", "Taco de Golfe Ferro (Corpo a Corpo)"),
+    (0x6D3C_24F6, "Golf Wedge (Melee)", "Taco de Golfe Wedge (Corpo a Corpo)"),
+    (0x74FB_F8D2, "Mini Putter (Melee)", "Mini Taco de Golfe (Corpo a Corpo)"),
+    (0x6B44_EFE1, "Golf Driver #2 (Melee)", "Taco de Golfe Driver #2 (Corpo a Corpo)"),
+    (0xC85C_8AB8, "Golf Iron #2 (Melee)", "Taco de Golfe Ferro #2 (Corpo a Corpo)"),
+    (0x2874_E26D, "Golf Putter #2 (Melee)", "Taco de Golfe Putter #2 (Corpo a Corpo)"),
+    (0x5B5C_4885, "Mini Putter #2 (Melee)", "Mini Taco de Golfe #2 (Corpo a Corpo)"),
+    (0x83B3_9584, "Golf Wedge #2 (Melee)", "Taco de Golfe Wedge #2 (Corpo a Corpo)"),
+    (0xEBA4_BBDE, "Flashlight (Tool)", "Lanterna (Ferramenta)"),
+    (0xCCCA_787D, "Fishing Rod (Tool)", "Vara de Pesca (Ferramenta)"),
+    (0x9B1C_613C, "Binoculars (Tool)", "Binóculos (Ferramenta)"),
+    (0xA602_3444, "Camera (Tool)", "Câmera (Ferramenta)"),
+    (0xD17E_2826, "Metal Detector (Tool)", "Detector de Metais (Ferramenta)"),
     // Throwables & Fun Items (11)
     (0x25EA_E03C, "Sticky Bomb (Throwable)", "Bomba Adesiva / C4 (Arremessável)"),
     (0x82AC_E2D4, "Flash Grenade (Throwable)", "Granada de Luz / Flashbang (Arremessável)"),
     (0xC24E_18BF, "Frag Grenade (Throwable)", "Granada de Fragmentação (Arremessável)"),
     (0x517A_B3F0, "Molotov (Throwable)", "Coquetel Molotov (Arremessável)"),
-    (0xA2FB_1CAE, "Gas Can (Throwable)", "Galão de Gasolina (Arremessável)"),
+    (0xA2FB_1CAE, "Gas Can (Tool)", "Galão de Gasolina (Ferramenta)"),
     (0x665A_20B5, "Basketball (Throwable)", "Bola de Basquete (Arremessável)"),
     (0x300A_EA9F, "Football (Throwable)", "Bola de Futebol Americano (Arremessável)"),
     (0x9BFB_EA47, "Mini Football (Throwable)", "Mini Bola de Futebol Americano (Arremessável)"),
@@ -1360,6 +1360,61 @@ pub fn apply_clean_loadout(g: &Game, weapons: &[u32], keep_rest: bool, name: &st
     }
 }
 
+pub fn profile_names(pt: bool) -> [&'static str; 5] {
+    if pt { ["Caça universal", "Caça pesada", "Caça pequena e média", "Furtividade", "Personalizado"] }
+    else { ["General hunting", "Big game", "Small and medium game", "Stealth", "Custom"] }
+}
+
+fn parse_profile(line: &str) -> Option<[u32; 6]> {
+    let slots: [u32; 6] = line.split(',').map(|v| v.parse().ok()).collect::<Option<Vec<_>>>()?.try_into().ok()?;
+    slots.iter().any(|&x| x != 0).then_some(slots)
+}
+
+#[test]
+fn profile_preserves_empty_slots() {
+    assert_eq!(parse_profile("0,1,0,0,2,0"), Some([0,1,0,0,2,0]));
+    for bad in ["0,0,0,0,0,0","1,2","a,2,3,4,5,6"] { assert!(parse_profile(bad).is_none()); }
+}
+
+pub fn profile_action(g: &Game, i: usize, op: usize) -> String {
+    let pt = crate::lang::is_pt();
+    let name = profile_names(pt)[i];
+    let msg = |br: &str, en: &str| format!("{name} · {}", if pt {br} else {en});
+    let Some(path) = crate::log::beside(&format!("tekila-profile-{i}.txt")) else {
+        return msg("Pasta indisponível", "Folder unavailable");
+    };
+    let data = match std::fs::read_to_string(&path) {
+        Ok(v) => v,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return e.to_string(),
+    };
+    if op == 0 {
+        let slots = *BUILDER_SLOTS.lock().unwrap();
+        if slots == [0;6] { return msg("Editor vazio", "Empty editor"); }
+        let row = slots.map(|v| v.to_string()).join(",");
+        if data.lines().next() != Some(row.as_str()) {
+            let tmp = path.with_extension("tmp");
+            let out = format!("{}\n{}\n", row, data.lines().next().unwrap_or_default());
+            if let Err(e) = std::fs::write(&tmp, out).and_then(|_| std::fs::rename(tmp,path)) {
+                return e.to_string();
+            }
+        }
+        return msg("Salvo", "Saved");
+    }
+    let Some(slots) = data.lines().nth(usize::from(op == 3)).and_then(parse_profile) else {
+        return msg("Sem versão salva", "No saved version");
+    };
+    if slots.iter().any(|&v| v != 0 && !CONFIRMED_WEAPONS.iter().any(|w| w.0 == v)) {
+        return msg("Perfil incompatível", "Incompatible profile");
+    }
+    if op == 1 {
+        let items = slots.into_iter().filter(|&v| v != 0).collect::<Vec<_>>();
+        return apply_clean_loadout(g, &items, true, name);
+    }
+    *BUILDER_SLOTS.lock().unwrap() = slots;
+    msg("Aberto no editor", "Opened in editor")
+}
+
 pub fn apply_builder_loadout(g: &Game) -> String {
     let slots = *BUILDER_SLOTS.lock().unwrap();
     let list: Vec<u32> = slots.into_iter().filter(|&h| h != 0).collect();
@@ -1418,7 +1473,19 @@ pub fn saved_loadouts_snapshot() -> Vec<SavedLoadout> {
     ensure_loadouts_loaded(&mut g).clone()
 }
 
-pub fn save_current_loadout() -> String {
+fn clean_kit_name(input: &str, fallback: String) -> String {
+    let clean: String = input.chars().filter(|c| !c.is_control() && *c != '|').take(40).collect();
+    let clean = clean.trim_start_matches([' ', '#']).trim();
+    if clean.is_empty() { fallback } else { clean.to_owned() }
+}
+
+#[test]
+fn kit_names_stay_on_one_ini_line() {
+    assert_eq!(clean_kit_name("# Nome|A\n", String::new()), "NomeA");
+    assert_eq!(clean_kit_name("|#", "Default".into()), "Default");
+}
+
+pub fn save_current_loadout(name: &str) -> String {
     invalidate_body_cache();
     let (_, carried) = refresh_body_cache_if_stale();
     if carried.is_empty() {
@@ -1426,13 +1493,13 @@ pub fn save_current_loadout() -> String {
     }
     let mut g = SAVED_LOADOUTS.lock().unwrap();
     let list = ensure_loadouts_loaded(&mut g);
-    let name = format!("Loadout #{}", list.len() + 1);
+    let name = clean_kit_name(name, format!("Loadout #{}", list.len() + 1));
     list.push(SavedLoadout { name: name.clone(), weapons: carried });
     persist_loadouts(list);
     if crate::lang::is_pt() { format!("Loadout salvo: {name}") } else { format!("Saved loadout: {name}") }
 }
 
-pub fn save_builder_loadout() -> String {
+pub fn save_builder_loadout(name: &str) -> String {
     let slots = *BUILDER_SLOTS.lock().unwrap();
     let weapons: Vec<u32> = slots.into_iter().filter(|&h| h != 0).collect();
     if weapons.is_empty() {
@@ -1440,7 +1507,7 @@ pub fn save_builder_loadout() -> String {
     }
     let mut g = SAVED_LOADOUTS.lock().unwrap();
     let list = ensure_loadouts_loaded(&mut g);
-    let name = format!("Custom #{}", list.len() + 1);
+    let name = clean_kit_name(name, format!("Custom #{}", list.len() + 1));
     list.push(SavedLoadout { name: name.clone(), weapons });
     persist_loadouts(list);
     if crate::lang::is_pt() { format!("Loadout salvo: {name}") } else { format!("Saved loadout: {name}") }

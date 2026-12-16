@@ -100,6 +100,25 @@ pub fn fix_car(g: &Game, veh: u64) -> bool {
     .is_some()
 }
 
+/// Repairs the vehicle the player is currently inside (works for boats/aircraft of any length).
+pub fn fix_current_vehicle() -> bool {
+    crate::scriptthread::call(|| {
+        use crate::scriptthread::{PLAYER_PED_ID, native};
+        let Some(p) = native(PLAYER_PED_ID, &[]) else { return false };
+        let Some(v) = native(0xE5D1_5782_9F6B_52FE, &[p[0], p[1], 0]).filter(|r| r[0] != 0) else {
+            return false;
+        };
+        let vh = [v[0], v[1]];
+        if native(SET_VEHICLE_FIXED, &vh).is_some() {
+            native(SET_VEHICLE_DIRT_LEVEL, &[vh[0], vh[1], u64::from(0.0f32.to_bits())]);
+            true
+        } else {
+            false
+        }
+    })
+    .unwrap_or(false)
+}
+
 pub fn set_time(g: &Game, hour: i32) {
     if cmd(SET_CLOCK_TIME, &[hour as u32 as u64, 0, 0, 0]).is_some() {
         return;

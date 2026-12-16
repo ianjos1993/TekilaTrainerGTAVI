@@ -379,12 +379,12 @@ pub fn spawn_by_hash_or_name(g: &Game, raw: &str) -> String {
             {
                 return crate::people::give_weapon_by_hash(g, wh, if is_pt() { &pt_n } else { &en });
             }
-            // 2. Check vehicle catalog by name
-            if let Some((_, vn, vh, vs)) = crate::menu::vehicle_entries_snapshot()
+            // 2. Check vehicle catalog by internal model or display name
+            if let Some((_, _, vd, vh, vs)) = crate::menu::vehicle_entries_snapshot()
                 .into_iter()
-                .find(|(_, n, _, _)| n.eq_ignore_ascii_case(&name))
+                .find(|(_, m, d, _, _)| m.eq_ignore_ascii_case(&name) || d.eq_ignore_ascii_case(&name))
             {
-                return crate::menu::spawn_entry(g, crate::menu::Kind::Vehicle, &vn, vh, vs);
+                return crate::menu::spawn_entry(g, crate::menu::Kind::Vehicle, &vd, vh, vs);
             }
             // 3. Try MurmurHash3 64-bit model key (Vehicle -> Ped -> Object)
             let key = model_key_64(&name);

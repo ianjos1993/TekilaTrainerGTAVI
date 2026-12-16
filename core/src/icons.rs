@@ -34,6 +34,9 @@ pub enum WeaponIcon {
     Heavy,
     Melee,
     Throwable,
+    Hunting,
+    Sporting,
+    Tools,
 }
 
 pub fn vehicle_icon_for_class(class_name: &str, model: &str) -> VehicleIcon {
@@ -239,11 +242,12 @@ fn vehicle_atlas_slot(kind: VehicleIcon) -> usize {
     }
 }
 
-/// Exact embedded studio icon slot (16..48) matching every specific weapon archetype.
+// Historical mapping retained only for catalog collision tests.
+#[cfg(test)]
 fn weapon_atlas_slot(kind: WeaponIcon, name: &str) -> usize {
     let n = name.to_ascii_lowercase();
     match kind {
-        WeaponIcon::Rifle => {
+        WeaponIcon::Rifle | WeaponIcon::Hunting | WeaponIcon::Sporting => {
             if n.contains("bullpup") || n.contains("heathen") {
                 18
             } else if n.contains("battle") || n.contains("fra") {
@@ -300,7 +304,7 @@ fn weapon_atlas_slot(kind: WeaponIcon, name: &str) -> usize {
                 32 // RPG launcher
             }
         }
-        WeaponIcon::Melee => {
+        WeaponIcon::Melee | WeaponIcon::Tools => {
             if n.contains("baseball") {
                 36
             } else if n.contains("baton") {
@@ -465,8 +469,34 @@ fn draw_embedded_slot(
     true
 }
 
+pub fn catalog_group(en: &str, pt: &str) -> WeaponIcon {
+    if pt.ends_with("(Ferramenta)") {
+        WeaponIcon::Tools
+    } else if en.ends_with("(Hunting Rifle)") || en.ends_with("(Hunter Sniper)") {
+        WeaponIcon::Hunting
+    } else if en.ends_with("(Sporting Rifle)") {
+        WeaponIcon::Sporting
+    } else {
+        classify_weapon(en)
+    }
+}
+
+#[test]
+fn catalog_groups_use_explicit_labels() {
+    assert!(catalog_group("Example (Hunting Rifle)", "") == WeaponIcon::Hunting);
+    assert!(catalog_group("Example (Sporting Rifle)", "") == WeaponIcon::Sporting);
+    assert!(catalog_group("Example", "Exemplo (Ferramenta)") == WeaponIcon::Tools);
+    assert!(catalog_group("Hunter", "") == classify_weapon("Hunter"));
+}
+
 pub fn weapon_cat_label(cat: WeaponIcon, pt: bool) -> &'static str {
     match (cat, pt) {
+        (WeaponIcon::Hunting, true) => "Rifles de caça",
+        (WeaponIcon::Hunting, false) => "Hunting rifles",
+        (WeaponIcon::Sporting, true) => "Rifles esportivos",
+        (WeaponIcon::Sporting, false) => "Sporting rifles",
+        (WeaponIcon::Tools, true) => "Ferramentas",
+        (WeaponIcon::Tools, false) => "Tools",
         (WeaponIcon::Pistol, true) => "Pistola",
         (WeaponIcon::Pistol, false) => "Pistol",
         (WeaponIcon::Revolver, true) => "Revólver",
@@ -486,16 +516,19 @@ pub fn weapon_cat_label(cat: WeaponIcon, pt: bool) -> &'static str {
     }
 }
 
-pub const ALL_WEAPON_CATS: [WeaponIcon; 9] = [
+pub const ALL_WEAPON_CATS: [WeaponIcon; 12] = [
     WeaponIcon::Pistol,
     WeaponIcon::Revolver,
     WeaponIcon::Smg,
     WeaponIcon::Shotgun,
     WeaponIcon::Rifle,
+    WeaponIcon::Hunting,
+    WeaponIcon::Sporting,
     WeaponIcon::Sniper,
     WeaponIcon::Heavy,
     WeaponIcon::Melee,
     WeaponIcon::Throwable,
+    WeaponIcon::Tools,
 ];
 
 pub fn pretty_vehicle_name(raw: &str) -> String {
@@ -1041,119 +1074,15 @@ pub fn draw_weapon_icon(
     bh: i32,
     clip_y0: i32,
     clip_y1: i32,
-    kind: WeaponIcon,
-    name: &str,
     hash: u32,
     rx: i32,
     ry: i32,
     rw: i32,
     rh: i32,
-    active: bool,
-) {
-    let snake = name.to_ascii_lowercase().replace([' ', '-', '/', '\\', '.', ':'], "_");
-    let compact: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect();
-    let cands = [
-        snake.clone(),
-        format!("weapon_{compact}"),
-        format!("weapon_{snake}"),
-        format!("0x{hash:08x}"),
-        format!("{kind:?}").to_ascii_lowercase(),
-    ];
-    if try_draw_custom(px, bw, bh, clip_y0, clip_y1, "weapons", &format!("w/{hash:08x}"), &cands, rx, ry, rw, rh) {
-        return;
-    }
-    if draw_embedded_slot(px, bw, bh, clip_y0, clip_y1, weapon_atlas_slot(kind, name), rx, ry, rw, rh, active) {
-        return;
-    }
-    let accent = if active { MAGENTA } else { CYAN };
-    let body = if active { 0x00FF_FFFF } else { WHITE };
-    let fill = if active { 0x0037_2159 } else { BODY_FILL };
-    let mut c = Canvas {
-        px,
-        bw,
-        bh,
-        clip_y0,
-        clip_y1,
-        ox: rx as f32 + rw as f32 * 0.08,
-        oy: ry as f32 + rh as f32 * 0.10,
-        sx: rw as f32 * 0.84,
-        sy: rh as f32 * 0.80,
-    };
-    match kind {
-        WeaponIcon::Pistol => {
-            let slide = [(0.16, 0.28), (0.72, 0.28), (0.72, 0.45), (0.16, 0.45)];
-            let grip = [(0.20, 0.45), (0.37, 0.45), (0.30, 0.82), (0.14, 0.80)];
-            c.poly_fill(&slide, body, 0.94);
-            c.poly_fill(&grip, fill, 0.95);
-            c.poly_stroke(&grip, true, 0.055, body, 0.96);
-            c.rect_fill(0.73, 0.31, 0.94, 0.41, accent, 0.95); // suppressor
-            c.poly_stroke(&[(0.37, 0.46), (0.50, 0.46), (0.48, 0.58), (0.35, 0.58)], false, 0.04, accent, 0.9); // trigger guard
-        }
-        WeaponIcon::Revolver => {
-            let grip = [(0.24, 0.44), (0.37, 0.48), (0.24, 0.82), (0.12, 0.74)];
-            c.poly_fill(&grip, fill, 0.95);
-            c.poly_stroke(&grip, true, 0.055, body, 0.96);
-            c.rect_fill(0.32, 0.30, 0.56, 0.52, accent, 0.92); // cylinder
-            c.rect_fill(0.56, 0.32, 0.92, 0.42, body, 0.96); // long barrel
-            c.line(0.24, 0.32, 0.32, 0.38, 0.06, CORAL, 0.95); // hammer
-        }
-        WeaponIcon::Smg => {
-            let rec = [(0.17, 0.30), (0.71, 0.30), (0.71, 0.49), (0.17, 0.49)];
-            c.poly_fill(&rec, body, 0.94);
-            c.rect_fill(0.71, 0.34, 0.94, 0.43, accent, 0.95); // suppressor/barrel
-            c.line(0.05, 0.37, 0.17, 0.37, 0.06, body, 0.88); // folding stock
-            c.line(0.05, 0.37, 0.05, 0.52, 0.06, body, 0.88);
-            c.line(0.55, 0.49, 0.62, 0.82, 0.085, CORAL, 0.96); // long mag
-            c.line(0.27, 0.49, 0.22, 0.76, 0.08, body, 0.96); // grip
-        }
-        WeaponIcon::Shotgun => {
-            let stock = [(0.04, 0.56), (0.28, 0.41), (0.31, 0.51), (0.08, 0.68)];
-            c.poly_fill(&stock, fill, 0.95);
-            c.poly_stroke(&stock, true, 0.05, body, 0.96);
-            c.rect_fill(0.27, 0.37, 0.94, 0.46, body, 0.96); // barrel
-            c.rect_fill(0.49, 0.46, 0.76, 0.56, accent, 0.95); // pump forend
-        }
-        WeaponIcon::Rifle => {
-            let stock = [(0.04, 0.41), (0.24, 0.37), (0.24, 0.54), (0.04, 0.61)];
-            c.poly_fill(&stock, fill, 0.95);
-            c.poly_stroke(&stock, true, 0.05, body, 0.96);
-            c.rect_fill(0.24, 0.35, 0.68, 0.50, body, 0.95); // receiver
-            c.rect_fill(0.34, 0.27, 0.54, 0.34, accent, 0.92); // holographic sight
-            c.rect_fill(0.68, 0.38, 0.96, 0.45, accent, 0.96); // barrel + suppressor
-            c.line(0.52, 0.50, 0.59, 0.81, 0.08, CORAL, 0.96); // curved mag
-            c.line(0.31, 0.50, 0.26, 0.74, 0.07, body, 0.96); // grip
-        }
-        WeaponIcon::Sniper => {
-            let stock = [(0.04, 0.56), (0.26, 0.42), (0.28, 0.53), (0.06, 0.68)];
-            c.poly_fill(&stock, fill, 0.95);
-            c.poly_stroke(&stock, true, 0.05, body, 0.96);
-            c.rect_fill(0.25, 0.40, 0.62, 0.51, body, 0.95);
-            c.rect_fill(0.62, 0.42, 0.97, 0.48, body, 0.96); // long barrel
-            c.rect_fill(0.30, 0.22, 0.62, 0.31, accent, 0.96); // optic scope
-            c.line(0.38, 0.31, 0.38, 0.40, 0.045, accent, 0.9);
-            c.line(0.54, 0.31, 0.54, 0.40, 0.045, accent, 0.9);
-            c.line(0.71, 0.50, 0.78, 0.78, 0.05, MAGENTA, 0.95); // bipod
-        }
-        WeaponIcon::Heavy => {
-            c.rect_fill(0.08, 0.33, 0.82, 0.57, body, 0.94);
-            c.poly_fill(&[(0.82, 0.30), (0.97, 0.45), (0.82, 0.60)], CORAL, 0.98); // warhead
-            c.rect_fill(0.03, 0.29, 0.09, 0.61, accent, 0.95);
-            c.line(0.40, 0.57, 0.36, 0.80, 0.08, body, 0.96);
-            c.line(0.64, 0.57, 0.64, 0.78, 0.075, body, 0.96);
-        }
-        WeaponIcon::Melee => {
-            let blade = [(0.38, 0.52), (0.88, 0.16), (0.79, 0.38), (0.46, 0.60)];
-            c.poly_fill(&blade, body, 0.96);
-            c.line(0.14, 0.79, 0.38, 0.54, 0.10, CORAL, 0.96); // handle
-            c.line(0.33, 0.45, 0.49, 0.61, 0.065, accent, 0.98); // guard
-        }
-        WeaponIcon::Throwable => {
-            c.wheel(0.49, 0.58, 0.24, body, fill);
-            c.rect_fill(0.41, 0.24, 0.57, 0.35, accent, 0.96);
-            c.line(0.57, 0.28, 0.72, 0.42, 0.06, CORAL, 0.96);
-            c.line(0.32, 0.58, 0.66, 0.58, 0.045, accent, 0.9);
-        }
-    }
+) -> bool {
+    let key = format!("0x{hash:08x}");
+    try_draw_custom(px,bw,bh,clip_y0,clip_y1,"weapons",&format!("w/{key}"),
+        &[key],rx,ry,rw,rh)
 }
 
 #[cfg(test)]
@@ -1176,7 +1105,20 @@ mod tests {
     }
 
     #[test]
-    fn weapon_classification_and_slots_are_exact() {
+    fn catalog_thumbnail_keys_are_unique() {
+        let mut slots = HashMap::new();
+        let mut keys = std::collections::HashSet::new();
+        for (id,en,pt) in crate::people::CONFIRMED_WEAPONS {
+            assert!(keys.insert(format!("0x{id:08x}")));
+            *slots.entry(weapon_atlas_slot(catalog_group(en,pt),en)).or_insert(0usize) += 1;
+        }
+        let shared: usize = slots.values().copied().filter(|&n| n > 1).sum();
+        eprintln!("Catalog audit entries={} slots={} shared={}", keys.len(), slots.len(), shared);
+        assert!(shared > 0);
+    }
+
+    #[test]
+    fn legacy_atlas_classification() {
         assert_eq!(classify_weapon("AdB M350 (Combat MG)"), WeaponIcon::Heavy);
         assert_eq!(weapon_atlas_slot(WeaponIcon::Heavy, "AdB M350 (Combat MG)"), 31);
         assert_eq!(classify_weapon("BZI Vatra (Heavy SMG)"), WeaponIcon::Smg);

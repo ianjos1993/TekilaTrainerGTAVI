@@ -449,6 +449,7 @@ pub fn tone_dump(g: &Game, e: u64, kits: &[u32]) -> String {
 
 pub fn wear(g: &Game, kit: u32, var: u32) -> String {
     let Some((_, ped, _)) = target(g, true) else { return tr("no player").into() };
+    let var = if var == 0 { BASE_VARIANT } else { var };
     format!("{} on", dress(g, ped, &[(kit, var)]))
 }
 
@@ -735,4 +736,244 @@ fn remove_detail(ped: [u64; 2]) {
     if ADDED.lock().unwrap().is_empty() {
         release_kits();
     }
+}
+
+/// Arras Bullhead speargun and the metal detector (people::CONFIRMED_WEAPONS), given with the suit.
+const DIVE_SPEARGUN: u32 = 0x9C77_67FE;
+const DIVE_DETECTOR: u32 = 0xD17E_2826;
+
+/// Dive gear the game puts on Jason and Lucia at a dive cylinder, by player model, read from the
+/// pieces worn right after it (base variant). Jason: dive mask, vest with air tank
+/// (garment_s01_backpacktank_mr1_000_001), two more story pieces of the set, swim shorts.
+/// Lucia: dive mask, vest with air tank (garment_s01_backpacktank_fr1_000_001), two more story
+/// pieces of the set, bikini top and bottoms.
+const DIVE_GEAR: [(u64, &[u32]); 2] = [
+    (JASON_MODEL, &[0x3CA5_F7B6, 0xD28A_15AB, 0x04FE_4273, 0xAD72_FB7E, 0xC609_AB01]),
+    (LUCIA_MODEL, &[0xF701_6E22, 0x1F04_13A1, 0x115B_0A2F, 0x74C5_E395, 0x2C65_3A69, 0xE709_7C92]),
+];
+/// A piece's own look is the variant named "base" (joaat): variant 0 does not exist, so the game
+/// refuses a piece asked for with it.
+const BASE_VARIANT: u32 = 0x44E2_1C90;
+const JASON_MODEL: u64 = 0xFBF1_DAE4_1545_B75D;
+const LUCIA_MODEL: u64 = 0x6B13_B6B4_3F95_9856;
+
+/// Tactical outfit from the wardrobe catalog: quarter-zip tactical shirt (gray camo), tactical
+/// cargos (green), lightweight tactical boots (black), body armor (black), 1-hole ski mask (black).
+const TACTICAL: [(u64, [u32; 5]); 2] = [
+    (JASON_MODEL, [0x2EB4_CF52, 0xAAE0_7AF0, 0xC906_E1C8, 0x63EE_BFA8, 0xE05B_6C78]),
+    (LUCIA_MODEL, [0x24F9_B9B8, 0x5071_BD4A, 0xF4F9_41C2, 0xAA9D_ECEF, 0x44F7_9A15]),
+];
+
+pub fn wear_tactical(g: &Game) -> String {
+    let Some((e, ped, _)) = target(g, true) else { return tr("no player").into() };
+    let model = model_of(e);
+    let Some((_, set)) = TACTICAL.iter().find(|x| x.0 == model) else {
+        return tr("Only Jason and Lucia have this outfit").into();
+    };
+    let kits: Vec<(u32, u32)> = set.iter().map(|&k| (k, BASE_VARIANT)).collect();
+    let n = dress(g, ped, &kits);
+    format!("{}: {n}/{} {}", tr("Tactical outfit"), kits.len(), tr("pieces"))
+}
+
+/// Wardrobe categories that are clothes (not jewelry, nails, tattoos, hair or body parts), so the
+/// dive gear can take them off. Pieces missing from the catalog are left alone.
+fn is_clothing(kit: u32) -> bool {
+    const CLOTHES: [&str; 25] = [
+        "Shoes", "Pants", "Shorts", "Shirts", "T-Shirts & Tops", "Jackets & Coats", "Hoodies", "Sweatshirts",
+        "Hats & Caps", "Dresses & Jumpsuits", "Skirts", "Bras & Bikini Tops", "Bikini Bottoms & Leggings",
+        "Coveralls & Unitards", "Outfits & Uniforms", "Gloves", "Socks", "Bags", "Body Armor", "Masks", "Glasses",
+        "Vests & Gilets", "Bodysuits & Swimsuits", "Leggings", "Helmets",
+    ];
+    crate::catalog_extra::wardrobe_pieces().iter().any(|p| p.hash == kit && CLOTHES.contains(&p.category.trim_start_matches("NPC: ")))
+}
+
+/// Fins of the dive gear, by player model. The game only shows them in the water, so they are
+/// put on and taken off by `fins_tick` instead of with the rest of the suit.
+const DIVE_FINS: [(u64, u32); 1] = [(LUCIA_MODEL, 0x6A13_47BD)];
+const IS_ENTITY_IN_WATER: u64 = 0x53BB_98DC_221A_3EDA;
+static DIVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FINS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FINS_CHECK: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+fn is_fins(kit: u32) -> bool {
+    DIVE_FINS.iter().any(|x| x.1 == kit)
+}
+
+/// While the trainer's diving suit is on: fins on when you are in the water, off on land.
+pub fn fins_tick(g: &Game) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !DIVING.load(Relaxed) {
+        return;
+    }
+    {
+        let mut last = FINS_CHECK.lock().unwrap();
+        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(500)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    let in_water = crate::scriptthread::call(|| {
+        let me = native(PLAYER_PED_ID, &[])?;
+        native(IS_ENTITY_IN_WATER, &[me[0], me[1]]).map(|r| r[0] & 0xff != 0)
+    })
+    .flatten()
+    .unwrap_or(false);
+    if in_water == FINS_ON.load(Relaxed) {
+        return;
+    }
+    let Some((e, ped, _)) = target(g, true) else { return };
+    let Some(&(_, fins)) = DIVE_FINS.iter().find(|x| x.0 == model_of(e)) else { return };
+    if in_water {
+        dress(g, ped, &[(fins, BASE_VARIANT)]);
+    } else {
+        take_off(ped, fins);
+    }
+    FINS_ON.store(in_water, Relaxed);
+}
+
+fn restore_file(e: u64) -> Option<std::path::PathBuf> {
+    crate::log::beside(&format!("diving-before-{:x}.txt", model_of(e)))
+}
+
+/// Takes off the dive pieces "Wear diving suit" added and puts back the clothes it took off.
+pub fn take_off_diving_suit(g: &Game) -> String {
+    let Some((e, ped, _)) = target(g, true) else { return tr("no player").into() };
+    let Some(path) = restore_file(e) else { return tr("No clothes saved from before the diving suit").into() };
+    let Ok(text) = std::fs::read_to_string(&path) else { return tr("No clothes saved from before the diving suit").into() };
+    let hex = |s: &str| u32::from_str_radix(s, 16).ok();
+    let (mut off, mut added): (Vec<(u32, u32)>, Vec<u32>) = (Vec::new(), Vec::new());
+    for line in text.lines() {
+        match line.split_whitespace().collect::<Vec<_>>().as_slice() {
+            ["off", k, v] => {
+                if let (Some(k), Some(v)) = (hex(k), hex(v)) {
+                    off.push((k, v));
+                }
+            }
+            ["added", k] => added.extend(hex(k)),
+            _ => {}
+        }
+    }
+    DIVING.store(false, std::sync::atomic::Ordering::Relaxed);
+    FINS_ON.store(false, std::sync::atomic::Ordering::Relaxed);
+    added.extend(DIVE_FINS.iter().map(|x| x.1));
+    let on: Vec<u32> = worn(g, e, true).into_iter().map(|(k, _, _)| k).collect();
+    let ks: Vec<u32> = added.into_iter().filter(|k| on.contains(k)).collect();
+    crate::scriptthread::call(move || ks.iter().rev().for_each(|&k| {
+        native(REMOVE_OUTFIT_KIT_FROM_PED, &[ped[0], ped[1], u64::from(k)]);
+    }));
+    crate::nap(std::time::Duration::from_millis(600));
+    let n = dress(g, ped, &off);
+    let _ = std::fs::remove_file(&path);
+    format!("{}: {n}/{} {}", tr("Diving suit off"), off.len(), tr("pieces"))
+}
+
+fn diving_file(e: u64) -> Option<std::path::PathBuf> {
+    crate::log::beside(&format!("diving-suit-{:x}.txt", model_of(e)))
+}
+
+/// Copies what you wear right after putting the suit on at a yellow dive cylinder (the Sea
+/// Enchantress in Key Lento, for one), so `wear_diving_suit` can put it back on anywhere.
+/// The game has no fixed outfit for it, so the exact pieces are kept per character model.
+pub fn save_diving_suit(g: &Game) -> String {
+    let Some((e, ped, _)) = target(g, true) else { return tr("no player").into() };
+    let outfit = equipped(ped);
+    // Every kit, not just clothes: the vest with the air tank is not a garment (taking all clothes
+    // off leaves it on), so it would be missed otherwise. Body parts are saved too, but
+    // `wear_diving_suit` only puts on what is not already worn.
+    let kits: Vec<(u32, u32)> = worn(g, e, true).into_iter().map(|(k, v, _)| (k, v)).collect();
+    if kits.is_empty() && outfit == 0 {
+        return tr("Put the diving suit on at a yellow dive cylinder (Sea Enchantress, Key Lento), then use Save diving suit").into();
+    }
+    let mut text = format!("outfit {outfit:08x}\n");
+    for (k, v) in &kits {
+        text.push_str(&format!("kit {k:08x} {v:08x}\n"));
+    }
+    if diving_file(e).is_none_or(|p| std::fs::write(p, text).is_err()) {
+        return tr("Could not save the diving suit").into();
+    }
+    crate::log!("outfit: diving suit saved, outfit {outfit:08x}, kits {kits:08x?}");
+    format!("{}: {} {}", tr("Diving suit saved"), kits.len(), tr("pieces"))
+}
+
+/// Puts the saved diving suit back on: the whole outfit the game used, then only the saved pieces
+/// you are not wearing yet (so your own hair and body stay as they are).
+pub fn wear_diving_suit(g: &Game) -> String {
+    let Some((e, ped, _)) = target(g, true) else { return tr("no player").into() };
+    let model = model_of(e);
+    let gear: Option<&[u32]> = DIVE_GEAR.iter().find(|x| x.0 == model).map(|x| x.1);
+    let text = diving_file(e).and_then(|p| std::fs::read_to_string(p).ok());
+    if text.is_none() && gear.is_none() {
+        return tr("Put the diving suit on at a yellow dive cylinder (Sea Enchantress, Key Lento), then use Save diving suit").into();
+    }
+    let text = text.unwrap_or_default();
+    let (mut outfit, mut kits) = (0u32, Vec::new());
+    for line in text.lines() {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        let hex = |s: &str| u32::from_str_radix(s, 16).ok();
+        match w.as_slice() {
+            ["outfit", o] => outfit = hex(o).unwrap_or(0),
+            ["kit", k, v] => {
+                if let (Some(k), Some(v)) = (hex(k), hex(v)) {
+                    kits.push((k, v));
+                }
+            }
+            _ => {}
+        }
+    }
+    // Take off ordinary clothes first (shoes, heels, tops, pants, hats, glasses, other masks) so
+    // they do not stay on over or under the suit; jewelry, nails, tattoos and hair stay.
+    let mut off: Vec<(u32, u32)> = Vec::new();
+    if let Some(gear) = gear {
+        off = garments(g, e).into_iter().filter(|&(k, _)| !gear.contains(&k) && is_clothing(k)).collect();
+        if !off.is_empty() {
+            let ks: Vec<u32> = off.iter().rev().map(|x| x.0).collect();
+            crate::scriptthread::call(move || ks.iter().for_each(|&k| {
+                native(REMOVE_OUTFIT_KIT_FROM_PED, &[ped[0], ped[1], u64::from(k)]);
+            }));
+            crate::nap(std::time::Duration::from_millis(600));
+        }
+    }
+    // The game equips the dive gear as a whole outfit (item wheel: Items > Outfits), fins
+    // included (they only show in the water): put that on first, then any saved piece still missing.
+    let whole = outfit != 0 && wear_hash(g, ped, outfit);
+    if whole {
+        crate::nap(std::time::Duration::from_millis(600));
+    }
+    let on: Vec<u32> = worn(g, e, true).into_iter().map(|(k, _, _)| k).collect();
+    let mut missing: Vec<(u32, u32)> = kits.iter().copied().filter(|(k, _)| !on.contains(k) && !is_fins(*k)).collect();
+    // Jason and Lucia always get their dive gear, saved or not.
+    for &kit in gear.into_iter().flatten() {
+        if !on.contains(&kit) && !missing.iter().any(|m| m.0 == kit) {
+            missing.push((kit, BASE_VARIANT));
+        }
+    }
+    let n = dress(g, ped, &missing);
+    // Remember the clothes from before and the pieces added, once (a second "wear" keeps the first
+    // record), so "Take off diving suit" can go back to exactly what you wore.
+    if let Some(p) = restore_file(e).filter(|p| !p.exists()) {
+        let mut text = String::new();
+        for (k, v) in &off {
+            text.push_str(&format!("off {k:08x} {v:08x}\n"));
+        }
+        for (k, _) in &missing {
+            text.push_str(&format!("added {k:08x}\n"));
+        }
+        let _ = std::fs::write(p, text);
+    }
+    DIVING.store(gear.is_some(), std::sync::atomic::Ordering::Relaxed);
+    FINS_ON.store(false, std::sync::atomic::Ordering::Relaxed);
+    let suit = if whole || missing.is_empty() {
+        tr("Diving suit on").to_string()
+    } else {
+        format!("{}: {n}/{} {}", tr("Diving suit on"), missing.len(), tr("pieces"))
+    };
+    // The dive gear comes with its tools: the metal detector, then the speargun last so it ends up
+    // in hand when "in hand" is on.
+    let mut got = Vec::new();
+    for (weapon, name) in [(DIVE_DETECTOR, tr("Metal detector")), (DIVE_SPEARGUN, tr("Speargun"))] {
+        if crate::people::give_weapon_by_hash(g, weapon, name).starts_with(name) {
+            got.push(name);
+        }
+    }
+    if got.is_empty() { suit } else { format!("{suit} + {}", got.join(" + ")) }
 }

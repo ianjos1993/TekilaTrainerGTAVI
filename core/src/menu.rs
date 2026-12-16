@@ -217,9 +217,96 @@ pub(crate) enum Kind {
 
 struct Entry {
     name: String,
+    display: Option<String>,
     hash: u64,
     size: f32,
     path: Vec<String>,
+}
+
+impl Entry {
+    fn display_name(&self) -> &str {
+        self.display.as_deref().unwrap_or(&self.name)
+    }
+}
+
+/// Moves a leading abbreviated two-digit year (`'19 Bravado Buffalo`) to the end as a 4-digit year
+/// (`Bravado Buffalo (2019)`). Names without a leading abbreviated year are preserved verbatim.
+fn format_vehicle_display_name(raw: &str) -> String {
+    let s = raw.trim();
+    let after_quote = s.strip_prefix('\'').or_else(|| s.strip_prefix('\u{2019}'));
+    if let Some(rest) = after_quote {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 4
+            && bytes[0].is_ascii_digit()
+            && bytes[1].is_ascii_digit()
+            && bytes[2].is_ascii_whitespace()
+        {
+            let name = rest[2..].trim();
+            if !name.is_empty()
+                && let Ok(yy) = rest[..2].parse::<u32>()
+            {
+                let year = if yy <= 35 { 2000 + yy } else { 1900 + yy };
+                return format!("{name} ({year})");
+            }
+        }
+    }
+    s.to_string()
+}
+
+/// Parses optional external `vehicle-display-names.tsv` (`model<TAB>display name`).
+fn parse_vehicle_display_names(text: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((model, display)) = line.split_once('\t') else { continue };
+        let model = model.trim().to_ascii_lowercase();
+        let display = format_vehicle_display_name(display);
+        if !model.is_empty() && !display.is_empty() {
+            map.insert(model, display);
+        }
+    }
+    map
+}
+
+/// Matches a vehicle query against display name (including 4-digit year), internal model identifier,
+/// and class label. Leading apostrophes on abbreviated year queries (e.g. `'19`) are also accepted.
+pub(crate) fn vehicle_matches_query(cls: &str, model: &str, display: &str, query: &str) -> bool {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    let hay_disp = display.to_ascii_lowercase();
+    let hay_model = model.to_ascii_lowercase();
+    let hay_cls = cls.to_ascii_lowercase();
+    let hay_lbl = group_label(cls).to_ascii_lowercase();
+    q.split_whitespace().all(|raw_w| {
+        let w = raw_w.trim_start_matches(['\'', '\u{2019}']);
+        if w.is_empty() {
+            return true;
+        }
+        hay_disp.contains(w) || hay_model.contains(w) || hay_cls.contains(w) || hay_lbl.contains(w)
+    })
+}
+
+fn find_vehicle_by_query<'a>(entries: &'a [Entry], query: &str) -> Option<&'a Entry> {
+    let q = query.trim();
+    if q.is_empty() {
+        return None;
+    }
+    if let Some(e) = entries.iter().find(|e| e.name.eq_ignore_ascii_case(q) || e.display_name().eq_ignore_ascii_case(q)) {
+        return Some(e);
+    }
+    let ql = q.to_ascii_lowercase();
+    if let Some(e) = entries.iter().find(|e| e.name.to_ascii_lowercase().starts_with(&ql) || e.display_name().to_ascii_lowercase().starts_with(&ql)) {
+        return Some(e);
+    }
+    entries.iter().find(|e| {
+        let cls = e.path.first().map_or("", String::as_str);
+        vehicle_matches_query(cls, &e.name, e.display_name(), &ql)
+    })
 }
 
 #[derive(Clone)]
@@ -353,7 +440,7 @@ pub(crate) const SECTIONS: [(&str, &str, &[usize]); 33] = [
     ("Vehicle looks", "Clean or filthy, random looks, paint, finish, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12]),
     ("Controls", "Engine, lights, doors, indicators, locks, speedometer", &[67, 68, 232, 233, 69, 235, 236, 70, 40, 251, 252, SUB + 27]),
     ("Playable characters", "Play as Vicki, Mandy, or back to yourself", &[81, 82, 78]),
-    ("Your character", "Customize who you play: take off or put back your clothes, copy the nearest person's look, body", &[60, 90, 258, SUB + 20]),
+    ("Your character", "Customize who you play: take off or put back your clothes, copy the nearest person's look, body", &[60, 90, 258, 305, SUB + 20]),
     ("Body", "Chest and butt jiggle, muscle, weight, body type, training, apply", &[83, 84, 95, 94, 96, 226, 227, 228, 97]),
     ("Traffic", "Remove people, remove traffic, aggressive, kill near, clear area", &[TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 73, 75]),
     ("Spawn", "Props and buildings", &[0, 1]),
@@ -511,6 +598,11 @@ fn class_rank(group: &str) -> usize {
 fn load(file: &str, kind: Kind, keep: impl Fn(&str, f32) -> bool) -> Vec<Entry> {
     let text = crate::props::data_text(file).unwrap_or_default();
     let g = if kind == Kind::Vehicle { crate::locate::find_game() } else { None };
+    let display_names = if kind == Kind::Vehicle {
+        crate::props::data_text("vehicle-display-names.tsv").map(|t| parse_vehicle_display_names(&t)).unwrap_or_default()
+    } else {
+        std::collections::HashMap::new()
+    };
     let mut v: Vec<Entry> = text
         .lines()
         .filter_map(|l| {
@@ -532,15 +624,25 @@ fn load(file: &str, kind: Kind, keep: impl Fn(&str, f32) -> bool) -> Vec<Entry> 
                 _ => n.split('_').map(str::to_string).collect(),
             };
             let name = if kind == Kind::Vehicle { path.last()?.clone() } else { n.to_string() };
-            Some(Entry { name, hash, size, path })
+            let display = if kind == Kind::Vehicle { display_names.get(&name.to_ascii_lowercase()).cloned() } else { None };
+            Some(Entry { name, display, hash, size, path })
         })
         .collect();
     if kind == Kind::Vehicle {
-        v.sort_by(|a, b| (class_rank(&a.path[0]), &a.path).cmp(&(class_rank(&b.path[0]), &b.path)));
+        v.sort_by(|a, b| {
+            let a_dir = &a.path[..a.path.len().saturating_sub(1)];
+            let b_dir = &b.path[..b.path.len().saturating_sub(1)];
+            (class_rank(&a.path[0]), a_dir, a.display_name().to_ascii_lowercase(), &a.name)
+                .cmp(&(class_rank(&b.path[0]), b_dir, b.display_name().to_ascii_lowercase(), &b.name))
+        });
     } else {
         v.sort_by(|a, b| a.name.cmp(&b.name));
     }
     v.dedup_by(|a, b| a.hash == b.hash);
+    if kind == Kind::Vehicle && !display_names.is_empty() {
+        let mapped = v.iter().filter(|e| e.display.is_some()).count();
+        log!("menu: vehicle display names loaded ({mapped}/{} matched)", v.len());
+    }
     v
 }
 
@@ -566,7 +668,7 @@ fn people() -> Vec<Entry> {
                 (gi, n[PEOPLE_GROUPS[gi].0.len()..].to_string(), n.clone())
             };
             let letter = rest.split('_').find(|t| t.len() > 1).and_then(|t| t.chars().next()).unwrap_or('?').to_ascii_uppercase().to_string();
-            (gi, Entry { path: vec![PEOPLE_GROUPS.get(gi).map_or("Unnamed", |g| g.1).to_string(), letter, name.clone()], name, hash: *k, size: 0.0 })
+            (gi, Entry { path: vec![PEOPLE_GROUPS.get(gi).map_or("Unnamed", |g| g.1).to_string(), letter, name.clone()], name, display: None, hash: *k, size: 0.0 })
         })
         .collect();
     v.sort_by(|a, b| (a.0, &a.1.path).cmp(&(b.0, &b.1.path)));
@@ -648,7 +750,8 @@ fn row_label(m: &Menu, r: &Row) -> String {
     match r {
         Row::Group(t, n) => format!("{}  \u{25b8}  ({n})", group_label(t)),
         Row::Leaf(i) => m.at.and_then(|k| m.cats[k as usize].get(*i)).map_or(String::new(), |e| {
-            if m.at == Some(Kind::Vehicle) && crate::spawn::has_unique_variants(e.hash) { format!("{}  +", e.name) } else { e.name.clone() }
+            let label = e.display_name();
+            if m.at == Some(Kind::Vehicle) && crate::spawn::has_unique_variants(e.hash) { format!("{label}  +") } else { label.to_string() }
         }),
         Row::Var(0) => tr("Default (traffic look)").into(),
         Row::Var(k) => m.var.as_ref().and_then(|v| v.1.get(k - 1)).map_or(String::new(), |v| v.0.trim_start_matches("decal: ").trim_start_matches("paint: ").replace('_', " ")),
@@ -795,6 +898,10 @@ fn row_label(m: &Menu, r: &Row) -> String {
             ),
             301 => if crate::lang::code().starts_with("pt") { "Soltar arma atual".into() } else { "Drop current weapon".into() },
             302 => if crate::lang::code().starts_with("pt") { "Remover toda munição".into() } else { "Remove all ammo".into() },
+            303 => tr("Save diving suit").into(),
+            304 => tr("Wear diving suit").into(),
+            305 => tr("Tactical outfit").into(),
+            306 => tr("Take off diving suit").into(),
             235 => format!("{}: {}", tr("Left indicator"), if crate::car::IND_LEFT.load(Ordering::Relaxed) { "on" } else { "off" }),
             236 => format!("{}: {}", tr("Right indicator"), if crate::car::IND_RIGHT.load(Ordering::Relaxed) { "on" } else { "off" }),
             216 => tr("Credits").into(),
@@ -997,6 +1104,10 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         300 => return crate::kextras::toggle_explosion_sound(),
         301 => return crate::people::drop_current_weapon(),
         302 => return crate::people::remove_all_ammo(),
+        303 => return crate::outfit::save_diving_suit(g),
+        304 => return crate::outfit::wear_diving_suit(g),
+        305 => return crate::outfit::wear_tactical(g),
+        306 => return crate::outfit::take_off_diving_suit(g),
         _ => {}
     }
     let Some((ped, p, f)) = me(g) else { return tr("no player").into() };
@@ -1126,10 +1237,15 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             format!("{} {}", tr(ROOT[i]), if on { tr("on") } else { tr("off") })
         }
         29 => if crate::player::heal(g, ped) { tr("healed").into() } else { tr("could not heal").into() },
-        30 => match crate::spawn::nearest_vehicle(g, 3.0) {
-            Some(v) if crate::player::fix_car(g, v) => tr("car repaired").into(),
-            _ => tr("get in or next to a car first").into(),
-        },
+        30 => {
+            if crate::player::fix_current_vehicle()
+                || crate::spawn::nearest_vehicle(g, 5.0).is_some_and(|v| crate::player::fix_car(g, v))
+            {
+                tr("car repaired").into()
+            } else {
+                tr("get in or next to a car first").into()
+            }
+        }
         31 => time_of_day(g, true),
         32 => match crate::spawn::nearest_vehicle(g, 3.0) {
             Some(v) => match crate::spawn::clear_slot(g, v, crate::spawn::TRACKER_SLOT) {
@@ -1518,7 +1634,11 @@ fn sense(g: &Game) -> Here {
         let max = int(native(0x17CD_B10C_B8FF_5BE9, &p));
         Here {
             car: car.is_some(),
-            damaged: car.is_some_and(|v| lo(native(0x81CC_3E91_BDEE_C47A, &v)) < 0.99),
+            damaged: car.is_some_and(|v| {
+                lo(native(0x81CC_3E91_BDEE_C47A, &v)) < 0.99
+                    || crate::toggles::normalize_vehicle_health(lo(native(crate::scriptthread::GET_VEHICLE_ENGINE_HEALTH, &v))) < 0.99
+                    || crate::toggles::normalize_vehicle_health(lo(native(crate::scriptthread::GET_VEHICLE_PETROL_TANK_HEALTH, &v))) < 0.99
+            }),
             flipped: car.is_some_and(|v| lo(native(0xAE9F_3C41_A9C6_7419, &v)) < 0.5),
             wanted: int(native(0xF674_0262_543A_CD06, &p)) > 0 || crate::wanted::heat_left(p),
             hurt: max > 0 && health < max,
@@ -1538,7 +1658,7 @@ fn sense(g: &Game) -> Here {
 fn applies(i: usize, h: &Here) -> bool {
     match i {
         32 => TRACKED.load(Ordering::Relaxed),
-        30 => h.car && h.damaged,
+        30 => h.car,
         36 => h.car && h.flipped,
         37 | 38 | 39 | 40 | 12 | 14..=19 | 33 | 121 => h.car,
         67..=70 | 72 => h.inside,
@@ -1791,9 +1911,8 @@ fn search_key(g: &Game, m: &mut Menu, press: Option<Key>) -> Option<Box<dyn FnOn
             Key::Esc | Key::Move(6) => end_search(m),
             Key::Move(5) => {
                 let input = s.text.trim().to_string();
-                let vehicle = m.cats[Kind::Vehicle as usize].iter()
-                    .find(|e| e.name.eq_ignore_ascii_case(&input))
-                    .map(|e| (e.name.clone(), e.hash, e.size));
+                let vehicle = find_vehicle_by_query(&m.cats[Kind::Vehicle as usize], &input)
+                    .map(|e| (e.display_name().to_string(), e.hash, e.size));
                 end_search(m);
                 let g = *g;
                 return Some(Box::new(move || match command {
@@ -1930,7 +2049,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
         Row::Leaf(i) => {
             let kind = m.at.unwrap_or(Kind::Prop);
             let e = &m.cats[kind as usize][i];
-            let (name, hash, size) = (e.name.clone(), e.hash, e.size);
+            let (name, hash, size) = (e.display_name().to_string(), e.hash, e.size);
             if kind == Kind::Person {
                 m.status = crate::people::choose(hash, &name);
                 return None;
@@ -1953,7 +2072,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
         Row::Var(k) => {
             if let Some((i, l)) = m.var.clone() {
                 let e = &m.cats[Kind::Vehicle as usize][i];
-                let (name, hash, size) = (e.name.clone(), e.hash, e.size);
+                let (name, hash, size) = (e.display_name().to_string(), e.hash, e.size);
                 let item = k.checked_sub(1).and_then(|j| l.get(j).cloned());
                 let g = *g;
                 job = Some(Box::new(move || match item {
@@ -2063,6 +2182,10 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             144 => "No banner while you play: the F6 offers (unlock, flip upright, clear wanted, tracker) stay off",
             142 => "No black bars at the top and bottom of the picture; off is the game's own",
             216 => "Tekila Trainer — based on worldsmith by worldsmithh (GPL-3.0)",
+            303 => "Copies what you wear now: use it right after putting the suit on at a yellow dive cylinder",
+            304 => "Puts the saved diving suit back on anywhere; save it once first",
+            305 => "Tactical shirt, cargo pants, boots, body armor and a ski mask (Jason or Lucia)",
+            306 => "Takes the diving suit off and puts back the clothes you wore before it",
             234 => "Switches to the wide neon mouse dashboard with vehicle and weapon icons",
             237 => "Left / Right cycles twenty-two vehicle dashboard styles; saved between runs",
             238 => "Left / Right moves the speedometer HUD to 8 screen positions; saved between runs",
@@ -2543,7 +2666,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     225 => tr("Enter a kit name from weapon-kits.txt"),
                     _ => tr("Enter the exact name shown in the vehicle catalog"),
                 };
-                (row_label(&m, &Row::Action(command)), vec![(false, s.text.clone(), Tail::Field(true), false)], 0, 1, 0, 1, m.status.clone(), hint, 0)
+                (row_label(&m, &Row::Action(command)), vec![(false, s.text.clone(), Tail::Field(true), false)], 0, 1, 0, 1, m.status.clone(), hint.to_string(), 0)
             } else if let Some(s) = &m.search {
                 let win = ROWS - 1;
                 let first = s.sel.saturating_sub(win / 2).min(s.hits.len().saturating_sub(win));
@@ -2558,7 +2681,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                 }
                 let hint = s.hits.get(s.sel).and_then(|&h| m.index.get(h)).map_or("", |f| help(&m, &f.row));
                 let hint = if s.text.is_empty() { tr("Type a few letters: wanted, god, car, teleport, cash") } else { hint };
-                (tr("Search").to_string(), lines, s.sel, s.hits.len(), first, win, m.status.clone(), hint, 0)
+                (tr("Search").to_string(), lines, s.sel, s.hits.len(), first, win, m.status.clone(), hint.to_string(), 0)
             } else {
                 let sel = *m.sel.last().unwrap_or(&0);
                 let first = sel.saturating_sub(ROWS / 2).min(m.rows.len().saturating_sub(ROWS));
@@ -2571,7 +2694,14 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     (None, Some(k)) => chain(k).iter().map(|&j| tr(SECTIONS[j].0)).collect::<Vec<_>>().join("  /  "),
                     _ => "Tekila Trainer".to_string(),
                 };
-                let hint = m.rows.get(sel).map_or("", |r| help(&m, r));
+                let hint = match m.rows.get(sel) {
+                    Some(Row::Leaf(i)) if m.at == Some(Kind::Vehicle) => m.cats[Kind::Vehicle as usize]
+                        .get(*i)
+                        .map(|e| if e.display.is_some() { format!("{}  ·  {:#x}", e.name, e.hash) } else { format!("{:#x}", e.hash) })
+                        .unwrap_or_default(),
+                    Some(r) => help(&m, r).to_string(),
+                    None => String::new(),
+                };
                 let keys = if matches!(m.rows.get(sel), Some(&Row::Action(i)) if m.at.is_none() && slider(i).is_some()) { 2 } else { 1 };
                 (title, lines, sel, m.rows.len(), first, ROWS, m.status.clone(), hint, keys)
             }
@@ -2789,7 +2919,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             text(l, rect(pad, y, label_end, y + rh), fg, f, DT_LEFT);
         }
         if hint_h > 0 {
-            text(hint, rect(pad, head + bar + list_h, w - pad, head + bar + rows_h), 0xa9adbb, f_foot, DT_LEFT);
+            text(&hint, rect(pad, head + bar + list_h, w - pad, head + bar + rows_h), 0xa9adbb, f_foot, DT_LEFT);
         }
         let close = key_name(KEY_OPEN.load(Ordering::Relaxed));
         let keys = match foot_keys {
@@ -3056,6 +3186,7 @@ fn render_gauge(client_h: i32, speed: f32, top: f32, preview: bool) -> Option<(i
             near_redline,
             fuel_shown,
             cl,
+            radio: crate::media::hud_info(),
             blink,
             pt,
         };
@@ -4758,11 +4889,19 @@ pub(crate) fn row_view_pub(l: String) -> (String, DashTail) {
     (l, DashTail::None)
 }
 
-pub(crate) fn vehicle_entries_snapshot() -> Vec<(String, String, u64, f32)> {
+pub(crate) fn vehicle_entries_snapshot() -> Vec<(String, String, String, u64, f32)> {
     let m = MENU.lock().unwrap();
     m.cats[2]
         .iter()
-        .map(|e| (e.path.first().cloned().unwrap_or_else(|| "Other".into()), e.name.clone(), e.hash, e.size))
+        .map(|e| {
+            (
+                e.path.first().cloned().unwrap_or_else(|| "Other".into()),
+                e.name.clone(),
+                e.display_name().to_string(),
+                e.hash,
+                e.size,
+            )
+        })
         .collect()
 }
 
@@ -5165,6 +5304,70 @@ mod tests {
             DestroyWindow(overlay);
             DestroyWindow(sink);
         }
+    }
+
+    #[test]
+    fn vehicle_display_names_parse_fallback_and_dual_search() {
+        assert_eq!(format_vehicle_display_name("'19 Bravado Buffalo"), "Bravado Buffalo (2019)");
+        assert_eq!(format_vehicle_display_name("'20 Declasse Impaler"), "Declasse Impaler (2020)");
+        assert_eq!(format_vehicle_display_name("'64 Declasse Mamba GT"), "Declasse Mamba GT (1964)");
+        assert_eq!(format_vehicle_display_name("'65 Vapid Dominator"), "Vapid Dominator (1965)");
+        assert_eq!(format_vehicle_display_name("Progen Emerus"), "Progen Emerus");
+
+        let tsv = "\
+# comment
+emerus\tProgen Emerus
+buffalo4\t'19 Bravado Buffalo
+mambagt\t'64 Declasse Mamba GT
+badline_no_tab
+empty_disp\t
+";
+        let map = parse_vehicle_display_names(tsv);
+        assert_eq!(map.get("emerus").map(String::as_str), Some("Progen Emerus"));
+        assert_eq!(map.get("buffalo4").map(String::as_str), Some("Bravado Buffalo (2019)"));
+        assert_eq!(map.get("mambagt").map(String::as_str), Some("Declasse Mamba GT (1964)"));
+        assert!(!map.contains_key("badline_no_tab"));
+        assert!(!map.contains_key("empty_disp"));
+
+        let mut entries = vec![
+            Entry {
+                name: "mambagt".into(),
+                display: map.get("mambagt").cloned(),
+                hash: 0x3344_5566,
+                size: 4.3,
+                path: vec!["Sports".into(), "mambagt".into()],
+            },
+            Entry {
+                name: "buffalo4".into(),
+                display: map.get("buffalo4").cloned(),
+                hash: 0x4ee7_4355,
+                size: 4.5,
+                path: vec!["Sports".into(), "buffalo4".into()],
+            },
+            Entry {
+                name: "unmapped_car".into(),
+                display: map.get("unmapped_car").cloned(),
+                hash: 0x1122_3344,
+                size: 4.2,
+                path: vec!["Sports".into(), "unmapped_car".into()],
+            },
+        ];
+        // Alphabetical sort by manufacturer + model inside the same category.
+        entries.sort_by(|a, b| a.display_name().to_ascii_lowercase().cmp(&b.display_name().to_ascii_lowercase()));
+        assert_eq!(entries[0].display_name(), "Bravado Buffalo (2019)");
+        assert_eq!(entries[1].display_name(), "Declasse Mamba GT (1964)");
+        assert_eq!(entries[2].display_name(), "unmapped_car");
+
+        // Search by real name, internal model, and year (4-digit or abbreviated) preserves hash.
+        assert_eq!(find_vehicle_by_query(&entries, "buffalo4").map(|e| e.hash), Some(0x4ee7_4355));
+        assert_eq!(find_vehicle_by_query(&entries, "Bravado Buffalo (2019)").map(|e| e.hash), Some(0x4ee7_4355));
+        assert_eq!(find_vehicle_by_query(&entries, "2019").map(|e| e.hash), Some(0x4ee7_4355));
+        assert_eq!(find_vehicle_by_query(&entries, "'64").map(|e| e.hash), Some(0x3344_5566));
+        assert_eq!(find_vehicle_by_query(&entries, "unmapped_car").map(|e| e.hash), Some(0x1122_3344));
+        assert!(vehicle_matches_query("Sports", "buffalo4", "Bravado Buffalo (2019)", "bravado 2019"));
+        assert!(vehicle_matches_query("Sports", "buffalo4", "Bravado Buffalo (2019)", "'19"));
+        assert!(vehicle_matches_query("Sports", "buffalo4", "Bravado Buffalo (2019)", "buffalo4"));
+        assert!(!vehicle_matches_query("Sports", "buffalo4", "Bravado Buffalo (2019)", "1964"));
     }
 
     #[test]

@@ -652,8 +652,8 @@ pub fn save_current_vehicle(g: &Game) -> String {
     };
     let vname = crate::menu::vehicle_entries_snapshot()
         .into_iter()
-        .find(|(_, _, h, _)| *h == model_hash)
-        .map(|(_, n, _, _)| n)
+        .find(|(_, _, _, h, _)| *h == model_hash)
+        .map(|(_, _, d, _, _)| d)
         .unwrap_or_else(|| format!("Veh_{:08X}", model_hash as u32));
     let has_nos = crate::toggles::cluster().nitrous_level.is_some();
     let _ = g;

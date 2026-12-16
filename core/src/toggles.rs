@@ -365,6 +365,8 @@ const ABSOLVE_PED_BY_FACTION: u64 = 0xF617_1953_0675_1EC8;
 const SET_WANTED_ACTION_INHIBITED: u64 = 0xC6E0_04E4_798B_2EC7;
 const SET_ENTITY_INVINCIBLE: u64 = 0x3BD9_0347_5A3C_78C9;
 const SET_VEHICLE_FIXED: u64 = 0x562E_51A9_867E_ED7D;
+const GET_VEHICLE_BODY_HEALTH: u64 = 0x81CC_3E91_BDEE_C47A;
+const GET_ENTITY_MAX_HEALTH: u64 = 0x17CD_B10C_B8FF_5BE9;
 const SET_VEHICLE_DIRT_LEVEL: u64 = 0x116E_A2F5_8A73_CB9F;
 const SET_VEHICLE_MUD_LEVEL: u64 = 0x9B34_CD75_B2EA_1B68;
 const SET_INTERIOR_DIRT_LEVEL: u64 = 0x5575_CDEB_38C8_B5A0;
@@ -892,7 +894,13 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
         }
         NO_BARS if !dev_off(DEV_BARS) => no_bars(),
         VIGNETTE_BIT => vignette(!dev_off(DEV_VIGNETTE)),
-        CAR_FIX if slow => c.veh.into_iter().for_each(|v| ent(SET_VEHICLE_FIXED, v, &[])),
+        CAR_FIX if slow => {
+            if let Some(v) = c.veh {
+                auto_fix_if_damaged(v);
+            } else {
+                *AUTO_FIX_LAST.lock().unwrap() = None;
+            }
+        }
         CAR_CLEAN if sticky => c.veh.into_iter().for_each(|v| {
             ent(RESET_ALL_VEHICLE_DIRT, v, &[]);
             ent(REMOVE_DECALS_FROM_VEHICLE, v, &[]);
@@ -901,6 +909,86 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
             }
         }),
         _ => {}
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AutoFixSnap {
+    veh: u64,
+    body_q: Option<u16>,
+    eng_q: Option<u16>,
+    tank_q: Option<u16>,
+    hp: Option<i32>,
+}
+
+static AUTO_FIX_LAST: std::sync::Mutex<Option<AutoFixSnap>> = std::sync::Mutex::new(None);
+
+fn finite_health_frac(v: Option<f32>) -> Option<f32> {
+    let x = v?;
+    x.is_finite().then(|| normalize_vehicle_health(x))
+}
+
+fn make_autofix_snap(
+    veh: u64,
+    body: Option<f32>,
+    eng: Option<f32>,
+    tank: Option<f32>,
+    hp: Option<i32>,
+) -> AutoFixSnap {
+    let q = |v: Option<f32>| v.map(|x| (x * 200.0).round().clamp(0.0, 200.0) as u16);
+    AutoFixSnap { veh, body_q: q(body), eng_q: q(eng), tank_q: q(tank), hp }
+}
+
+/// Pure decision function: returns `true` only when at least one valid native health reading
+/// proves real damage AND we have not already attempted repair at this exact unchanging health
+/// state (prevents spamming `SET_VEHICLE_FIXED` in a loop and resetting helicopter searchlights).
+/// Failed/missing/non-finite native reads (`None` / `NaN`) are NEVER interpreted as damage.
+fn should_auto_fix(
+    last: &mut Option<AutoFixSnap>,
+    veh: u64,
+    body: Option<f32>,
+    eng: Option<f32>,
+    tank: Option<f32>,
+    hp: Option<i32>,
+    max_hp: Option<i32>,
+) -> bool {
+    let body_f = finite_health_frac(body);
+    let eng_f = finite_health_frac(eng);
+    let tank_f = finite_health_frac(tank);
+    let hp_valid = match (hp, max_hp) {
+        (Some(cur), Some(max)) if cur > 0 && max > 0 => Some((cur, max)),
+        _ => None,
+    };
+    let any_valid = body_f.is_some() || eng_f.is_some() || tank_f.is_some() || hp_valid.is_some();
+    if !any_valid {
+        return false;
+    }
+    let damaged = body_f.is_some_and(|v| v < 0.995)
+        || eng_f.is_some_and(|v| v < 0.995)
+        || tank_f.is_some_and(|v| v < 0.995)
+        || hp_valid.is_some_and(|(cur, max)| cur < max);
+    if !damaged {
+        *last = None;
+        return false;
+    }
+    let snap = make_autofix_snap(veh, body_f, eng_f, tank_f, hp_valid.map(|(cur, _)| cur));
+    if *last == Some(snap) {
+        return false;
+    }
+    *last = Some(snap);
+    true
+}
+
+fn auto_fix_if_damaged(v: [u64; 2]) {
+    let f_of = |id: u64| native(id, &v).map(|r| f32::from_bits(r[0] as u32));
+    let body = f_of(GET_VEHICLE_BODY_HEALTH);
+    let eng = f_of(crate::scriptthread::GET_VEHICLE_ENGINE_HEALTH);
+    let tank = f_of(crate::scriptthread::GET_VEHICLE_PETROL_TANK_HEALTH);
+    let hp = native(GET_ENTITY_HEALTH, &v).map(|r| r[0] as u32 as i32);
+    let max_hp = native(GET_ENTITY_MAX_HEALTH, &v).map(|r| r[0] as u32 as i32);
+    let mut last = AUTO_FIX_LAST.lock().unwrap();
+    if should_auto_fix(&mut last, v[0], body, eng, tank, hp, max_hp) {
+        ent(SET_VEHICLE_FIXED, v, &[]);
     }
 }
 
@@ -1610,5 +1698,31 @@ mod tests {
         assert_eq!(decode_gear(1, 0, 2, 5, true, 0.0, false), GEAR_NEUTRAL);
         assert_eq!(decode_gear(2, 0, 2, 5, true, 15.0, false), 1);
         assert_eq!(decode_gear(6, 0, 2, 5, true, 190.0, false), 5);
+    }
+
+    #[test]
+    fn auto_fix_triggers_only_on_damage_and_never_loops() {
+        use super::should_auto_fix;
+        let mut last = None;
+        // Failed / missing / NaN health reads must NEVER be treated as damage.
+        assert!(!should_auto_fix(&mut last, 0x100, None, None, None, None, None));
+        assert!(!should_auto_fix(&mut last, 0x100, Some(f32::NAN), None, None, None, Some(1000)));
+        assert!(!should_auto_fix(&mut last, 0x100, Some(1.0), Some(1.0), Some(1.0), Some(0), Some(1000)));
+        // Healthy helicopter: never calls SET_VEHICLE_FIXED (searchlight stays untouched).
+        assert!(!should_auto_fix(&mut last, 0x100, Some(1.0), Some(1.0), Some(1.0), Some(1000), Some(1000)));
+        assert!(!should_auto_fix(&mut last, 0x100, Some(0.996), Some(1.0), Some(1.0), Some(1000), Some(1000)));
+        // Real body/engine hit: repairs ONCE.
+        assert!(should_auto_fix(&mut last, 0x100, Some(0.85), Some(1.0), Some(1.0), Some(1000), Some(1000)));
+        // If a quirk leaves health unchanged right after repair, do NOT loop every second.
+        assert!(!should_auto_fix(&mut last, 0x100, Some(0.85), Some(1.0), Some(1.0), Some(1000), Some(1000)));
+        // A transient failed read must not clear the anti-loop state or trigger repair.
+        assert!(!should_auto_fix(&mut last, 0x100, None, None, None, None, None));
+        assert!(!should_auto_fix(&mut last, 0x100, Some(0.85), Some(1.0), Some(1.0), Some(1000), Some(1000)));
+        // Fresh additional damage triggers repair immediately.
+        assert!(should_auto_fix(&mut last, 0x100, Some(0.70), Some(0.90), Some(1.0), Some(950), Some(1000)));
+        // Once restored to full health, clears suppression cleanly.
+        assert!(!should_auto_fix(&mut last, 0x100, Some(1.0), Some(1.0), Some(1.0), Some(1000), Some(1000)));
+        // Subsequent identical damage triggers again cleanly.
+        assert!(should_auto_fix(&mut last, 0x100, Some(0.85), Some(1.0), Some(1.0), Some(1000), Some(1000)));
     }
 }

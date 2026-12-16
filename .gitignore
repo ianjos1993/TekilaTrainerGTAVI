@@ -13,3 +13,18 @@
 # game data lists (names, vehicles, ...): never in this repo, given to tools/package.py --data
 *.tsv
 /research/
+
+.projectmem/events.jsonl
+.projectmem/watch.pid
+.projectmem/watch.log
+.projectmem/structure.json
+
+# local build agent (this PC only)
+/build-and-install.bat
+/run-tests.bat
+/build-log.txt
+/test-log.txt
+/.build-status
+/.build-request
+/commit.txt
+/Claude outputs/

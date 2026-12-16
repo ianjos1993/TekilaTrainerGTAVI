@@ -201,6 +201,10 @@ const MODERN_MOUSE_BLOCKED: &[&str] = &[
 
 /// Movement and action inputs additionally disabled while typing in a Modern UI search box.
 const MODERN_TYPING_BLOCKED: &[&str] = &[
+    "INPUT_FRONTEND_CANCEL", "INPUT_FRONTEND_ACCEPT", "INPUT_FRONTEND_PAUSE",
+    "INPUT_FRONTEND_PAUSE_ALTERNATE", "INPUT_FRONTEND_DELETE", "INPUT_PHONE_CANCEL",
+    "INPUT_FRONTEND_UP", "INPUT_FRONTEND_DOWN", "INPUT_FRONTEND_LEFT", "INPUT_FRONTEND_RIGHT",
+    "INPUT_MAP", "INPUT_INTERACTION_MENU", "INPUT_VEH_RADIO_WHEEL", "INPUT_SELECT_WEAPON",
     "INPUT_MOVE_LR", "INPUT_MOVE_UD",
     "INPUT_MOVE_UP_ONLY", "INPUT_MOVE_DOWN_ONLY", "INPUT_MOVE_LEFT_ONLY", "INPUT_MOVE_RIGHT_ONLY",
     "INPUT_SPRINT", "INPUT_JUMP", "INPUT_ENTER", "INPUT_COVER", "INPUT_DUCK", "INPUT_RELOAD",
@@ -232,6 +236,7 @@ pub fn frame() {
             static TYPING_HASHES: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
             for &h in TYPING_HASHES.get_or_init(|| hash_list(MODERN_TYPING_BLOCKED)) {
                 crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[0, h, 1]);
+                crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[2, h, 1]);
             }
         }
     }

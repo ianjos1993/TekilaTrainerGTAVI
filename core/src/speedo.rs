@@ -434,6 +434,7 @@ pub struct SpeedoInput<'a> {
     pub near_redline: bool,
     pub fuel_shown: Option<f32>,
     pub cl: ClusterState,
+    pub radio: crate::media::RadioHudInfo,
     pub blink: bool,
     pub pt: bool,
 }
@@ -563,11 +564,236 @@ pub fn render_style(idx: usize, inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<
         29 => render_concept_slimline_bar(inp),
         _ => None,
     }?;
-    if (7..=14).contains(&(idx % STYLE_COUNT)) {
-        append_status_strip(frame, inp, idx % STYLE_COUNT)
+    let frame = if (7..=14).contains(&(idx % STYLE_COUNT)) {
+        append_status_strip(frame, inp, idx % STYLE_COUNT)?
     } else {
-        Some(frame)
+        frame
+    };
+    append_radio_bar(frame, inp, idx % STYLE_COUNT)
+}
+
+fn format_mm_ss(ms: i32) -> String {
+    let total_s = (ms.max(0) / 1000) as u32;
+    format!("{}:{:02}", total_s / 60, total_s % 60)
+}
+
+// Measure with the same font as Canvas. Cache the last layout across HUD frames.
+fn radio_rows(title: &str, artist: &str, width: i32, size: i32) -> Vec<String> {
+    type Layout = (String, String, i32, i32, Vec<String>);
+    static CACHE: std::sync::Mutex<Option<Layout>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((t,a,w,h,rows)) = cache.as_ref()
+        && t == title && a == artist && *w == width && *h == size {
+        return rows.clone();
     }
+    let mut rows = Vec::new();
+    unsafe {
+        let dc = CreateCompatibleDC(std::ptr::null_mut());
+        let font = CreateFontW(-size,0,0,0,700,0,0,0,0,0,0,ANTIALIASED_QUALITY as u32,0,wide("Segoe UI").as_ptr());
+        let old = SelectObject(dc,font);
+        let fits = |text: &str| {
+            let buf = wide(text);
+            let mut rc: RECT = std::mem::zeroed();
+            let height = DrawTextW(dc,buf.as_ptr(),(buf.len()-1) as i32,&mut rc,DT_CALCRECT|DT_SINGLELINE|DT_NOPREFIX);
+            if height == 0 { text.chars().count() as i32 * size <= width }
+            else { rc.right + 3 <= width }
+        };
+        let parts: Vec<_> = [title.trim(),artist.trim()].into_iter().filter(|v| !v.is_empty()).collect();
+        let joined = parts.join("  —  ");
+        if fits(&joined) {
+            rows.push(joined);
+        } else {
+            for part in parts {
+                let mut rest = part;
+                while !rest.is_empty() && !fits(rest) {
+                    let mut end = 0;
+                    for (i,c) in rest.char_indices() {
+                        let next = i+c.len_utf8();
+                        if end > 0 && !fits(&rest[..next]) { break; }
+                        end = next;
+                    }
+                    let cut = rest[..end].rfind(' ').filter(|&i| i>0).unwrap_or(end);
+                    rows.push(rest[..cut].trim_end().to_owned());
+                    rest = rest[cut..].trim_start();
+                }
+                if !rest.is_empty() { rows.push(rest.to_owned()); }
+            }
+        }
+        SelectObject(dc,old);
+        DeleteObject(font);
+        DeleteDC(dc);
+    }
+    *cache = Some((title.into(),artist.into(),width,size,rows.clone()));
+    rows
+}
+
+#[test]
+fn radio_long_artist_survives() {
+    let t = "Against All Odds (Take A Look At Me Now)";
+    let rows = radio_rows(t, "PHIL COLLINS", 360, 13);
+    assert_eq!(rows.last().unwrap(),"PHIL COLLINS");
+    assert_eq!(rows.join(" "),format!("{t} PHIL COLLINS"));
+    assert_eq!(radio_rows("A Milli","LIL WAYNE",360,13).len(),1);
+}
+
+/// Appends a compact, theme-matched native radio bar below compatible vehicle HUDs.
+/// - Hidden / NoRadio: returns the base HUD untouched (zero wasted height).
+/// - Off / Retuning / Station-only: single tight pill with zero empty track gaps.
+/// - Track / artist / progress available: expands cleanly to show real metadata + progress bar.
+fn append_radio_bar(
+    (w, h, base): (i32, i32, Vec<u32>),
+    inp: &SpeedoInput<'_>,
+    style: usize,
+) -> Option<(i32, i32, Vec<u32>)> {
+    use crate::media::RadioHudStatus;
+    let r = &inp.radio;
+    if matches!(r.status, RadioHudStatus::Hidden | RadioHudStatus::NoRadio) {
+        return Some((w, h, base));
+    }
+
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+
+    let has_title = r.title.as_deref().is_some_and(|t| !t.trim().is_empty());
+    let has_artist = r.artist.as_deref().is_some_and(|a| !a.trim().is_empty());
+    let has_track = r.status == RadioHudStatus::Playing && (has_title || has_artist);
+    let has_progress = has_track
+        && r.playtime_ms.is_some_and(|p| p >= 0)
+        && r.duration_ms.is_some_and(|d| d > 0);
+
+    let rows = if has_track {
+        radio_rows(r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""),
+                   w - s(45.0).ceil() as i32, s(10.0).round().max(8.0) as i32)
+    } else { Vec::new() };
+    let line_step = s(16.0).max(12.0);
+    let pill_h = if has_progress {
+        s(52.0)
+    } else if has_track {
+        s(44.0)
+    } else {
+        s(26.0)
+    } + line_step * rows.len().saturating_sub(1) as f32;
+    let gap = s(5.0);
+    let rh = (pill_h + gap).round().max(1.0) as i32;
+
+    // Match each HUD family's palette and translucency.
+    let (bg, bg_alpha, b0, b1, accent, txt_hi, txt_dim) = match style {
+        1 | 15 | 19 | 22 | 26 => (0x0c071cu32, 0.86f32, 0xff2ea6u32, 0x00e5ffu32, 0x00e5ffu32, 0xf6f8ffu32, 0x9aa9c6u32),
+        11 | 12 | 13 | 14 | 21 | 23 | 27 => (0x090c14, 0.56, 0x4b5c78, 0x73c9e8, 0x67e8f9, 0xeef5ff, 0x8ea0b8),
+        4 | 5 | 7 | 10 | 20 => (0x12100d, 0.88, 0xc7a86a, 0xf1dfb3, 0xe6c880, 0xf6ecd6, 0xa89b7c),
+        _ => (0x0b0f1a, 0.86, 0x2f4364, 0x00d8ff, 0x00d8ff, 0xf2f6ff, 0x8fa3bd),
+    };
+
+    let station_txt = match r.status {
+        RadioHudStatus::Off => if inp.pt { "RÁDIO DESLIGADA".into() } else { "RADIO OFF".into() },
+        RadioHudStatus::Retuning => match &r.station {
+            Some(st) if !st.is_empty() => format!("{} · {}", if inp.pt { "SINTONIZANDO" } else { "TUNING" }, st),
+            _ => if inp.pt { "SINTONIZANDO...".into() } else { "TUNING...".into() },
+        },
+        RadioHudStatus::Playing => match (&r.station, r.station_index) {
+            (Some(st), _) if !st.is_empty() => st.clone(),
+            (_, Some(idx)) => if inp.pt { format!("RÁDIO #{idx}") } else { format!("RADIO #{idx}") },
+            _ => if inp.pt { "RÁDIO".into() } else { "RADIO".into() },
+        },
+        _ => String::new(),
+    };
+
+    let mut bar = Canvas::new(w, rh);
+    let available = (w as f32 - s(12.0)).max(1.0);
+    let width = if has_track { available } else {
+        s(48.0 + 8.0 * station_txt.chars().count() as f32).max(s(126.0)).min(available)
+    };
+    let pad_x = (w as f32 - width) * 0.5;
+    let x0 = pad_x;
+    let x1 = (w as f32 - pad_x).max(x0 + s(40.0));
+    let y0 = s(1.0);
+    let y1 = pill_h - s(1.0);
+    let rad = if has_track { s(9.0) } else { (y1 - y0) * 0.48 };
+    let is_off = r.status == RadioHudStatus::Off;
+    let is_retuning = r.status == RadioHudStatus::Retuning;
+
+    let fill_a = if is_off { bg_alpha * 0.72 } else { bg_alpha };
+    let border_a = if is_off { 0.35 } else { 0.82 };
+    bar.fill_rrect(x0, y0, x1, y1, rad, bg, fill_a);
+    bar.stroke_rrect(
+        x0,
+        y0,
+        x1,
+        y1,
+        rad,
+        s(1.1),
+        |x, _| lerp_col(b0, b1, ((x - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0)),
+        border_a,
+    );
+
+    let dot_x = x0 + s(13.0);
+    let line1_cy = if has_track { y0 + s(13.0) } else { (y0 + y1) * 0.5 };
+    let dot_col = if is_off {
+        0x5a657a
+    } else if is_retuning {
+        0xffb020
+    } else {
+        accent
+    };
+    if !is_off {
+        bar.glow(dot_x, line1_cy, s(7.0), dot_col, 0.28);
+    }
+    bar.circle(dot_x, line1_cy, s(3.2), dot_col, if is_off { 0.65 } else { 0.95 });
+
+    let tx_l = x0 + s(23.0);
+    let tx_r = x1 - s(10.0);
+
+    if !has_track {
+        // Single-line compact pill: station only (no empty track/progress slots).
+        let label_col = if is_off { txt_dim } else if is_retuning { 0xffd166 } else { txt_hi };
+        bar.text(
+            &station_txt,
+            tx_l,
+            y0 + s(2.0),
+            tx_r,
+            y1 - s(2.0),
+            label_col,
+            s(10.0),
+            if is_off { 600 } else { 700 },
+            false,
+            DT_LEFT,
+        );
+    } else {
+        // Expanded media layout prepared for verified title, artist, and duration/progress.
+        let mut right_limit = tx_r;
+        if has_progress
+            && let (Some(p), Some(d)) = (r.playtime_ms, r.duration_ms)
+        {
+            let time_str = format!("{} / {}", format_mm_ss(p), format_mm_ss(d));
+            bar.text(&time_str, tx_r - s(76.0), y0 + s(3.0), tx_r, y0 + s(21.0), txt_dim, s(8.5), 600, false, DT_RIGHT);
+            right_limit = tx_r - s(80.0);
+        }
+        bar.text(&station_txt, tx_l, y0 + s(3.0), right_limit, y0 + s(20.0), accent, s(8.5), 700, false, DT_LEFT);
+
+        for (i, line) in rows.iter().enumerate() {
+            let top = y0 + s(20.0) + i as f32 * line_step;
+            bar.text(line, tx_l, top, tx_r, top + line_step, if i == 0 { txt_hi } else { txt_dim }, s(10.0), 700, false, DT_LEFT);
+        }
+
+        if has_progress
+            && let (Some(p), Some(d)) = (r.playtime_ms, r.duration_ms)
+        {
+            let frac = (p as f32 / d.max(1) as f32).clamp(0.0, 1.0);
+            let py0 = y1 - s(6.5);
+            let py1 = y1 - s(3.0);
+            bar.fill_rrect(tx_l, py0, tx_r, py1, s(1.6), 0x243044, 0.75);
+            let fill_x1 = tx_l + (tx_r - tx_l) * frac;
+            if fill_x1 > tx_l + 1.0 {
+                bar.fill_rrect(tx_l, py0, fill_x1, py1, s(1.6), accent, 0.95);
+            }
+        }
+    }
+
+    let (_, _, footer) = bar.finish()?;
+    let out_h = rh + h;
+    let mut out = base;
+    out.extend_from_slice(&footer);
+    Some((w, out_h, out))
 }
 
 /// Keep the complete stock cluster information available in every selectable style.
@@ -706,7 +932,7 @@ pub fn render_preview(idx: usize, client_h: i32, pt: bool) -> Option<(i32, i32, 
         client_h, speed_display: 86.0, speed_kmh: 86.0, top_kmh: 260.0, shown_kmh: 86.0,
         unit: "km/h", unit_ratio: 1.0, rpm_val: 3200.0, rpm_shown: 3200.0,
         rpm_top: 7000.0, rpm_top_k: 7, redline_frac: 0.84, near_redline: false,
-        fuel_shown: Some(0.72), cl, blink: true, pt,
+        fuel_shown: Some(0.72), cl, radio: crate::media::RadioHudInfo::default(), blink: true, pt,
     };
     let frame = if idx == 0 {
         crate::menu::render_classic_preview(client_h)
@@ -4434,6 +4660,7 @@ mod tests {
                 nitrous: false,
                 nitrous_level: Some(0.68),
             },
+            radio: crate::media::RadioHudInfo::default(),
             blink: true,
             pt: true,
         }
@@ -4473,5 +4700,52 @@ mod tests {
             // Bottom-center (1) and Top-center (6) share horizontal center
             assert_eq!(coords[1].0, coords[6].0);
         }
+    }
+
+    #[test]
+    fn radio_bar_adapts_layout_and_states_cleanly() {
+        use crate::media::{RadioHudInfo, RadioHudStatus};
+        let mut inp = sample_input();
+        inp.client_h = 1440; // Ultrawide 3440x1440 vertical scale check
+        let base = render_style(22, &inp).expect("base style 22");
+
+        // NoRadio adds zero height.
+        inp.radio = RadioHudInfo { status: RadioHudStatus::NoRadio, ..Default::default() };
+        let no_radio = render_style(22, &inp).expect("no_radio");
+        assert_eq!(no_radio.1, base.1);
+
+        // Station-only Playing adds compact single-line pill (no empty track space).
+        inp.radio = RadioHudInfo {
+            status: RadioHudStatus::Playing,
+            station: Some("Gloriana Blues Radio".into()),
+            station_index: Some(8),
+            ..Default::default()
+        };
+        let station_only = render_style(22, &inp).expect("station_only");
+        assert!(station_only.1 > base.1);
+        assert!(station_only.2.starts_with(&base.2));
+        assert!(station_only.2[base.2.len()..].iter().any(|p| *p != 0));
+
+        // Off and Retuning share the same compact pill height.
+        inp.radio = RadioHudInfo { status: RadioHudStatus::Off, ..Default::default() };
+        let off = render_style(22, &inp).expect("off");
+        assert_eq!(off.1, station_only.1);
+        inp.radio = RadioHudInfo { status: RadioHudStatus::Retuning, ..Default::default() };
+        let retuning = render_style(22, &inp).expect("retuning");
+        assert_eq!(retuning.1, station_only.1);
+
+        // When track + duration/progress become available, bar expands cleanly without clipping.
+        inp.radio = RadioHudInfo {
+            status: RadioHudStatus::Playing,
+            station: Some("Emotion".into()),
+            station_index: Some(6),
+            title: Some("Sample Title".into()),
+            artist: Some("Sample Artist".into()),
+            playtime_ms: Some(45_000),
+            duration_ms: Some(180_000),
+        };
+        let with_track = render_style(22, &inp).expect("with_track");
+        assert!(with_track.1 > station_only.1);
+        assert_eq!(with_track.2.len(), (with_track.0 * with_track.1) as usize);
     }
 }

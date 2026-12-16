@@ -49,6 +49,15 @@ pub fn game_base() -> u64 {
     GAME_BASE.load(Ordering::SeqCst)
 }
 
+pub fn handler_addr(id: u64) -> Option<u64> {
+    HANDLERS.get().and_then(|m| m.get(&id).copied())
+}
+
+pub fn image_range() -> Option<(u64, u64)> {
+    let base = GAME_BASE.load(Ordering::SeqCst);
+    (base != 0).then(|| (base, base + u64::from(crate::build::BUILDS[0].size_of_image)))
+}
+
 type Job = Box<dyn FnOnce() + Send>;
 static QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 
@@ -120,6 +129,7 @@ extern "system" fn on_tick() {
                     j();
                 }
                 crate::toggles::tick();
+                crate::media::tick();
                 crate::padmenu::frame();
                 crate::character::tick();
                 crate::kextras::tick();

@@ -37,6 +37,7 @@ mod jiggle;
 mod lang;
 mod locate;
 mod log;
+mod media;
 mod mem;
 mod menu;
 mod mission;
@@ -111,6 +112,7 @@ pub extern "C" fn ws_stop() {
     sandbox::reset_all();
     spooner::reset_all();
     toggles::shutdown();
+    media::reset();
     toggles::vignette_off();
     padmenu::stop();
     menu::remove();
@@ -166,6 +168,7 @@ fn run() {
             world::traffic_tick(&g);
             world::chaos_tick(&g);
             player::tick(&g);
+            outfit::fins_tick(&g);
             sandbox::drain_worker(&g);
             kextras::poll_custom_keybinds();
             if let Some(act_id) = kextras::take_triggered_keybind() {
