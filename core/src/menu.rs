@@ -2334,7 +2334,7 @@ struct Theme {
     dim: u32,
 }
 
-const DEFAULT_THEME: Theme = Theme { cyan: CYAN, magenta: MAGENTA, orange: ORANGE, bar: BAR, row: ROW, panel: PANEL, dim: DIM };
+const DEFAULT_THEME: Theme = Theme { cyan: CYAN, magenta: MAGENTA, orange: ORANGE, bar: GLASS_BAR, row: GLASS_ROW, panel: GLASS_PANEL, dim: GLASS_DIM };
 static THEME: Mutex<Theme> = Mutex::new(DEFAULT_THEME);
 
 fn reload_theme() -> String {
@@ -2364,6 +2364,144 @@ fn reload_theme() -> String {
     }
     *THEME.lock().unwrap() = next;
     tr("Theme loaded").into()
+}
+
+/// Graphite defaults for the compact panel's minimal glass look; `theme.ini` still overrides them.
+const GLASS_BAR: u32 = 0x111218;
+const GLASS_ROW: u32 = 0x0b0c10;
+const GLASS_PANEL: u32 = 0x16171d;
+const GLASS_DIM: u32 = 0x8d91a0;
+
+fn mix_rgb(c: u32, c2: u32, f: f32) -> u32 {
+    let f = f.clamp(0.0, 1.0);
+    let ch = |sh: u32| {
+        let (a, b) = (((c >> sh) & 0xff) as f32, ((c2 >> sh) & 0xff) as f32);
+        ((a + (b - a) * f).round() as u32 & 0xff) << sh
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+/// How much of pixel (x, y) lies inside the rectangle once its corners are rounded: 1 inside,
+/// 0 outside, in between on the curve, which is what keeps the corners smooth.
+fn corner_cover(x: i32, y: i32, l: i32, t: i32, r: i32, b: i32, rt: i32, rb: i32) -> f32 {
+    let half = ((r - l).min(b - t) / 2).max(0);
+    let (rt, rb) = (rt.clamp(0, half) as f32, rb.clamp(0, half) as f32);
+    let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let (lf, tf, rf, bf) = (l as f32, t as f32, r as f32, b as f32);
+    let (rad, ccy) = if cy < tf + rt {
+        (rt, tf + rt)
+    } else if cy > bf - rb {
+        (rb, bf - rb)
+    } else {
+        return 1.0;
+    };
+    let ccx = if cx < lf + rad {
+        lf + rad
+    } else if cx > rf - rad {
+        rf - rad
+    } else {
+        return 1.0;
+    };
+    let d = ((cx - ccx).powi(2) + (cy - ccy).powi(2)).sqrt();
+    (rad - d + 0.5).clamp(0.0, 1.0)
+}
+
+/// Antialiased painting into a straight (not yet premultiplied) colour buffer and its alpha map.
+struct Glass<'a> {
+    px: &'a mut [u32],
+    am: &'a mut [u8],
+    w: i32,
+    h: i32,
+}
+
+impl Glass<'_> {
+    /// Paints `col` at coverage `a` over what is there (`replace` = what is there is a background
+    /// this layer replaces, so a fully covered pixel takes the new alpha instead of stacking on it).
+    fn put(&mut self, x: i32, y: i32, col: u32, a: f32, replace: bool) {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h || a <= 0.0 {
+            return;
+        }
+        let i = (y * self.w + x) as usize;
+        let sa = a.min(1.0);
+        let da = self.am[i] as f32 / 255.0;
+        if da <= 0.0 || sa >= 1.0 || (replace && a >= 0.999) {
+            self.px[i] = col & 0xffffff;
+            self.am[i] = (sa * 255.0).round() as u8;
+            return;
+        }
+        let oa = sa + da * (1.0 - sa);
+        let d = self.px[i];
+        let ch = |sh: u32| {
+            let (sc, dc) = (((col >> sh) & 0xff) as f32, ((d >> sh) & 0xff) as f32);
+            (((sc * sa + dc * da * (1.0 - sa)) / oa).round().min(255.0) as u32) << sh
+        };
+        self.px[i] = ch(16) | ch(8) | ch(0);
+        self.am[i] = (oa * 255.0).round().min(255.0) as u8;
+    }
+
+    /// A rounded rectangle; `rt` / `rb` are the radii of its top and bottom corners. With `replace`
+    /// the inside takes exactly alpha `a`, so translucent layers do not turn opaque by stacking.
+    fn rrect(&mut self, l: i32, t: i32, r: i32, b: i32, rt: i32, rb: i32, col: u32, a: f32, replace: bool) {
+        for y in t.max(0)..b.min(self.h) {
+            for x in l.max(0)..r.min(self.w) {
+                let cov = corner_cover(x, y, l, t, r, b, rt, rb);
+                if cov >= 0.999 && replace {
+                    let i = (y * self.w + x) as usize;
+                    self.px[i] = col & 0xffffff;
+                    self.am[i] = (a.min(1.0) * 255.0).round() as u8;
+                } else if cov > 0.0 {
+                    self.put(x, y, col, a * cov, false);
+                }
+            }
+        }
+    }
+
+    /// A horizontal gradient (only for the header when the banner picture is missing).
+    fn fill_h(&mut self, l: i32, t: i32, r: i32, b: i32, c0: u32, c1: u32) {
+        let span = (r - l).max(1) as f32;
+        for y in t.max(0)..b.min(self.h) {
+            for x in l.max(0)..r.min(self.w) {
+                let i = (y * self.w + x) as usize;
+                self.px[i] = mix_rgb(c0, c1, (x - l) as f32 / span);
+                self.am[i] = 255;
+            }
+        }
+    }
+
+    /// The banner covers the top `head` rows: make them opaque and round their top corners.
+    fn mask_head(&mut self, head: i32, rad: i32) {
+        for y in 0..head.min(self.h) {
+            for x in 0..self.w {
+                let i = (y * self.w + x) as usize;
+                self.am[i] = (255.0 * corner_cover(x, y, 0, 0, self.w, head, rad, 0)).round() as u8;
+            }
+        }
+    }
+
+    /// A line with round ends, `rad` thick on each side of the centre line.
+    fn capsule(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, rad: f32, col: u32) {
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len2 = (dx * dx + dy * dy).max(1e-6);
+        for y in (y0.min(y1) - rad - 1.0) as i32..=(y0.max(y1) + rad + 1.0) as i32 {
+            for x in (x0.min(x1) - rad - 1.0) as i32..=(x0.max(x1) + rad + 1.0) as i32 {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let t = (((px - x0) * dx + (py - y0) * dy) / len2).clamp(0.0, 1.0);
+                let d = ((px - x0 - t * dx).powi(2) + (py - y0 - t * dy).powi(2)).sqrt();
+                self.put(x, y, col, (rad - d + 0.5).clamp(0.0, 1.0), false);
+            }
+        }
+    }
+
+    /// A circle outline of radius `r` (to the middle of the stroke) and stroke width `sw`.
+    fn ring(&mut self, cx: f32, cy: f32, r: f32, sw: f32, col: u32) {
+        let reach = r + sw;
+        for y in (cy - reach - 1.0) as i32..=(cy + reach + 1.0) as i32 {
+            for x in (cx - reach - 1.0) as i32..=(cx + reach + 1.0) as i32 {
+                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+                self.put(x, y, col, (sw / 2.0 - (d - r).abs() + 0.5).clamp(0.0, 1.0), false);
+            }
+        }
+    }
 }
 
 fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
@@ -2442,8 +2580,8 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         let k = (client_h as f32 / 1080.0).clamp(0.7, 2.5);
         let s = |v: i32| (v as f32 * k).round() as i32;
         let pw = s(446);
-        let (head, bar, rh, foot, gap, toast_h) = (banner_height(pw).unwrap_or(s(96)), s(38), s(38), s(34), s(10), s(46));
-        let hint_h = if hint.is_empty() { 0 } else { s(34) };
+        let (head, bar, rh, foot, gap, toast_h) = (banner_height(pw).unwrap_or(s(96)), s(42), s(36), s(36), s(8), s(44));
+        let hint_h = if hint.is_empty() { 0 } else { s(36) };
         let rows_h = rh * (lines.len().max(1) as i32) + hint_h;
         let list_h = rows_h - hint_h;
         let panel_h = head + bar + rows_h + foot;
@@ -2466,173 +2604,125 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         }
         let old_bmp = SelectObject(dc, bmp);
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
-        let mut alpha: Vec<(RECT, u8)> = Vec::new();
-        let rect = |l: i32, t: i32, r: i32, b: i32| RECT { left: l, top: t, right: r, bottom: b };
-        let mix_col = |c: u32, c2: u32, f: f32| -> u32 {
-            let f = f.clamp(0.0, 1.0);
-            let ch = |sh: u32| {
-                let (a, b) = ((c >> sh) & 0xff, (c2 >> sh) & 0xff);
-                ((a as f32 + (b as f32 - a as f32) * f).round() as u32 & 0xff) << sh
-            };
-            ch(16) | ch(8) | ch(0)
-        };
-        let fill = |px: &mut [u32], r: &RECT, c: u32, c2: u32| {
-            let span = (r.right - r.left).max(1) as f32;
-            for x in r.left.max(0)..r.right.min(w) {
-                let col = mix_col(c, c2, (x - r.left) as f32 / span);
-                for y in r.top.max(0)..r.bottom.min(hh) {
-                    px[(y * w + x) as usize] = col;
-                }
-            }
-        };
-        let fill3 = |px: &mut [u32], r: &RECT, c0: u32, c1: u32, c2: u32| {
-            let span = (r.right - r.left).max(1) as f32;
-            for x in r.left.max(0)..r.right.min(w) {
-                let f = (x - r.left) as f32 / span;
-                let col = if f < 0.5 { mix_col(c0, c1, f * 2.0) } else { mix_col(c1, c2, (f - 0.5) * 2.0) };
-                for y in r.top.max(0)..r.bottom.min(hh) {
-                    px[(y * w + x) as usize] = col;
-                }
-            }
-        };
-        let fill_round = |px: &mut [u32], r: &RECT, c0: u32, c1: u32, rad: i32| {
-            let span = (r.right - r.left).max(1) as f32;
-            let rad = rad.min((r.bottom - r.top) / 2).min((r.right - r.left) / 2).max(0);
-            for y in r.top.max(0)..r.bottom.min(hh) {
-                let dy = if y - r.top < rad {
-                    rad - (y - r.top)
-                } else if r.bottom - 1 - y < rad {
-                    rad - (r.bottom - 1 - y)
-                } else {
-                    0
-                };
-                let dx = if dy > 0 {
-                    (rad as f32 - ((rad * rad - dy * dy).max(0) as f32).sqrt()).round() as i32
-                } else {
-                    0
-                };
-                for x in (r.left + dx).max(0)..(r.right - dx).min(w) {
-                    px[(y * w + x) as usize] = mix_col(c0, c1, (x - r.left) as f32 / span);
-                }
-            }
-        };
+        let mut a_map = vec![0u8; (w * hh) as usize];
 
-        let rh_ = rect(0, 0, w, head);
-        let banner = draw_banner(px, w, theme.bar);
-        if !banner {
-            fill3(px, &rh_, theme.cyan, theme.magenta, theme.orange);
-        }
-        alpha.push((rh_, 255));
-        let rb = rect(0, head, w, head + bar);
-        fill(px, &rb, theme.bar, mix_col(theme.bar, theme.panel, 0.45));
-        alpha.push((rb, 242));
-        let top_accent = rect(0, head, w, head + s(2).max(1));
-        fill3(px, &top_accent, theme.cyan, theme.magenta, theme.orange);
-        alpha.push((top_accent, 255));
-        let title_mark = rect(s(12), head + s(11), s(15), head + bar - s(9));
-        fill(px, &title_mark, theme.cyan, theme.cyan);
-        alpha.push((title_mark, 255));
-        let rr = rect(0, head + bar, w, head + bar + rows_h);
-        fill(px, &rr, theme.row, theme.row);
-        alpha.push((rr, 214));
-        let row_alt = mix_col(theme.row, theme.panel, 0.34);
+        // Minimal glass look: one graphite sheet with soft rounded corners, hairline separators and
+        // a single accent colour (the theme's cyan). Every shape is antialiased by `Glass`.
+        let white = 0xffffff;
+        let line_col = mix_rgb(theme.panel, white, 0.08);
+        let border_col = mix_rgb(theme.panel, white, 0.13);
+        let raised = |f: f32| mix_rgb(theme.row, white, f);
+        let rad = s(14);
         let scroll_w = if total > win { s(6) } else { 0 };
-        for (i, (is_sel, _, tail, glow)) in lines.iter().enumerate() {
-            let y = head + bar + rh * i as i32;
-            let r = rect(0, y, w, y + rh);
-            if matches!(tail, Tail::Field(_)) {
-            } else if *is_sel {
-                let pr = rect(s(8), y + s(2), w - s(8) - scroll_w, y + rh - s(2));
-                fill_round(px, &pr, mix_col(theme.magenta, theme.bar, 0.08), mix_col(theme.orange, theme.magenta, 0.22), s(7));
-                alpha.push((pr, 248));
-                let led = rect(s(8), y + s(7), s(11), y + rh - s(7));
-                fill(px, &led, theme.cyan, theme.cyan);
-                alpha.push((led, 255));
-            } else if *glow {
-                let pr = rect(s(8), y + s(2), w - s(8) - scroll_w, y + rh - s(2));
-                fill_round(px, &pr, 0x6b103c, 0x4b0d2f, s(7));
-                alpha.push((pr, 228));
-            } else if i % 2 == 1 {
-                fill(px, &r, row_alt, row_alt);
+        let pad = s(22);
+        let banner;
+        {
+            let mut g = Glass { px: &mut *px, am: &mut a_map, w, h: hh };
+            banner = draw_banner(g.px, w, theme.bar);
+            if !banner {
+                g.fill_h(0, 0, w, head, theme.cyan, theme.magenta);
             }
-            if let Tail::Slider(_, at, n) = tail {
-                let right = w - s(20) - scroll_w;
-                let bx = right - s(SLIDER_VALUE) - s(8) - s(SLIDER_BAR);
-                let step = s(SLIDER_BAR) as f32 / *n as f32;
-                for j in 0..*n {
-                    let x0 = bx + (step * j as f32).round() as i32;
-                    let x1 = (bx + (step * (j + 1) as f32).round() as i32 - s(2)).max(x0 + 1);
-                    let cur = *at == Some(j);
-                    let hgt = if cur { s(14) } else { s(6) };
-                    let c = match (cur, *is_sel) {
-                        (true, true) => 0xffffff,
-                        (true, false) => theme.cyan,
-                        (false, true) => 0x8a2a5e,
-                        (false, false) => 0x322b4d,
-                    };
-                    let nr = rect(x0, y + (rh - hgt) / 2, x1, y + (rh + hgt) / 2);
-                    fill(px, &nr, c, c);
-                    alpha.push((nr, 255));
+            g.mask_head(head, rad);
+
+            // Sheet: a 1 px border, then the glass inside it.
+            g.rrect(0, head, w, panel_h, 0, rad, border_col, 0.95, false);
+            g.rrect(1, head, w - 1, panel_h - 1, 0, rad - 1, theme.row, 0.86, true);
+            // Header.
+            g.rrect(1, head, w - 1, head + bar, 0, 0, theme.bar, 0.93, true);
+            g.rrect(1, head + bar - 1, w - 1, head + bar, 0, 0, line_col, 1.0, true);
+            let dot = s(6);
+            let (dx, dy) = (pad, head + (bar - dot) / 2);
+            g.rrect(dx, dy, dx + dot, dy + dot, dot / 2, dot / 2, theme.cyan, 1.0, false);
+
+            for (i, (is_sel, _, tail, glow)) in lines.iter().enumerate() {
+                let y = head + bar + rh * i as i32;
+                let right = w - pad - scroll_w;
+                if !matches!(tail, Tail::Field(_)) && (*is_sel || *glow) {
+                    let (fill, mark) = if *is_sel { (raised(0.075), theme.cyan) } else { (mix_rgb(theme.row, theme.magenta, 0.2), theme.magenta) };
+                    let (l, r) = (s(8), w - s(8) - scroll_w);
+                    g.rrect(l, y + s(2), r, y + rh - s(2), s(8), s(8), fill, 0.93, true);
+                    let mw = s(3).max(2);
+                    g.rrect(l, y + s(10), l + mw, y + rh - s(10), mw / 2, mw / 2, mark, 1.0, false);
+                }
+                match tail {
+                    Tail::Toggle(on) => {
+                        let (sw, sh) = (s(34), s(18));
+                        let (l, t) = (right - sw, y + (rh - sh) / 2);
+                        let track = if *on { theme.cyan } else { raised(if *is_sel { 0.24 } else { 0.15 }) };
+                        g.rrect(l, t, l + sw, t + sh, sh / 2, sh / 2, track, 1.0, false);
+                        let kd = sh - s(6);
+                        let kx = if *on { l + sw - s(3) - kd } else { l + s(3) };
+                        let knob = if *on { white } else if *is_sel { 0xd6d8e0 } else { theme.dim };
+                        g.rrect(kx, t + s(3), kx + kd, t + s(3) + kd, kd / 2, kd / 2, knob, 1.0, false);
+                    }
+                    Tail::Slider(_, at, n) => {
+                        let bx = right - s(SLIDER_VALUE) - s(10) - s(SLIDER_BAR);
+                        let (bw, th) = (s(SLIDER_BAR), s(4).max(2));
+                        let ty = y + (rh - th) / 2;
+                        g.rrect(bx, ty, bx + bw, ty + th, th / 2, th / 2, raised(0.16), 1.0, false);
+                        if let Some(at) = at {
+                            let f = if *n > 1 { *at as f32 / (*n - 1) as f32 } else { 1.0 };
+                            let kx = bx + (bw as f32 * f.clamp(0.0, 1.0)).round() as i32;
+                            g.rrect(bx, ty, kx.max(bx + th), ty + th, th / 2, th / 2, theme.cyan, 1.0, false);
+                            let kd = s(12);
+                            let knob = if *is_sel { white } else { theme.cyan };
+                            g.rrect(kx - kd / 2, y + (rh - kd) / 2, kx - kd / 2 + kd, y + (rh - kd) / 2 + kd, kd / 2, kd / 2, knob, 1.0, false);
+                        }
+                    }
+                    Tail::Field(typing) => {
+                        let active = *typing || *is_sel;
+                        let (bl, bt, br, bb) = (s(10), y + s(4), w - s(10) - scroll_w, y + rh - s(4));
+                        let edge = if *typing { theme.cyan } else if active { mix_rgb(theme.cyan, theme.panel, 0.45) } else { border_col };
+                        let bw = if *typing { s(2).max(1) } else { 1 };
+                        let r = s(9);
+                        g.rrect(bl, bt, br, bb, r, r, edge, 1.0, false);
+                        g.rrect(bl + bw, bt + bw, br - bw, bb - bw, r - bw, r - bw, raised(if active { 0.07 } else { 0.035 }), 1.0, true);
+                        let (cx, cy, rr) = ((bl + s(20)) as f32, (y + rh / 2 - s(1)) as f32, s(6) as f32);
+                        let ring = if active { theme.cyan } else { theme.dim };
+                        g.ring(cx, cy, rr, s(2).max(1) as f32, ring);
+                        let o = rr * 0.72;
+                        g.capsule(cx + o, cy + o, cx + o + s(4) as f32, cy + o + s(4) as f32, s(1).max(1) as f32, ring);
+                    }
+                    _ => {}
                 }
             }
-        }
-        if total > win {
-            let track = rect(w - s(5), head + bar + s(4), w - s(2), head + bar + list_h - s(4));
-            let track_h = (track.bottom - track.top).max(1);
-            let th = (track_h as usize * win / total).max(s(18) as usize) as i32;
-            let ty = track.top + ((track_h - th) as usize * first / (total - win).max(1)) as i32;
-            fill(px, &track, 0x241d3d, 0x241d3d);
-            let thumb = rect(w - s(5), ty, w - s(2), ty + th);
-            fill(px, &thumb, theme.cyan, theme.cyan);
-            alpha.push((track, 235));
-            alpha.push((thumb, 255));
-        }
-        if hint_h > 0 {
-            let rhint = rect(0, head + bar + list_h, w, head + bar + rows_h);
-            fill(px, &rhint, theme.panel, theme.panel);
-            alpha.push((rhint, 240));
-            let hsep = rect(0, head + bar + list_h, w, head + bar + list_h + 1);
-            fill(px, &hsep, 0x2a2346, 0x2a2346);
-            alpha.push((hsep, 245));
-        }
-        let rf = rect(0, head + bar + rows_h, w, panel_h);
-        fill(px, &rf, theme.bar, theme.bar);
-        alpha.push((rf, 244));
-        let accent = rect(0, head + bar + rows_h, w, head + bar + rows_h + s(2).max(1));
-        fill3(px, &accent, theme.cyan, theme.magenta, theme.orange);
-        alpha.push((accent, 255));
-        let border_col = 0x2e254d;
-        for x in 0..w {
-            px[((panel_h - 1) * w + x) as usize] = border_col;
-        }
-        for y in head..panel_h {
-            px[(y * w) as usize] = border_col;
-            px[(y * w + w - 1) as usize] = border_col;
-        }
-        if let Some(_) = &toast {
-            let rt = rect(0, panel_h + gap, w, hh);
-            fill(px, &rt, theme.panel, theme.panel);
-            alpha.push((rt, 238));
-            let st = rect(0, panel_h + gap, s(4), hh);
-            fill(px, &st, theme.cyan, theme.magenta);
-            alpha.push((st, 255));
-            for x in s(4)..w {
-                px[((panel_h + gap) * w + x) as usize] = border_col;
-                px[((hh - 1) * w + x) as usize] = border_col;
+            if total > win {
+                let (top, bottom) = (head + bar + s(6), head + bar + list_h - s(6));
+                let track_h = (bottom - top).max(1);
+                let th = (track_h as usize * win / total).max(s(20) as usize) as i32;
+                let ty = top + ((track_h - th) as usize * first / (total - win).max(1)) as i32;
+                let (l, r) = (w - s(7), w - s(4));
+                g.rrect(l, top, r, bottom, (r - l) / 2, (r - l) / 2, raised(0.07), 1.0, true);
+                g.rrect(l, ty, r, ty + th, (r - l) / 2, (r - l) / 2, theme.cyan, 0.9, false);
             }
-            for y in (panel_h + gap)..hh {
-                px[(y * w + w - 1) as usize] = border_col;
+            if hint_h > 0 {
+                let ht = head + bar + list_h;
+                g.rrect(1, ht, w - 1, head + bar + rows_h, 0, 0, theme.panel, 0.9, true);
+                g.rrect(1, ht, w - 1, ht + 1, 0, 0, line_col, 1.0, true);
+            }
+            let ft = head + bar + rows_h;
+            g.rrect(1, ft, w - 1, panel_h - 1, 0, rad - 1, theme.bar, 0.95, true);
+            g.rrect(1, ft, w - 1, ft + 1, 0, 0, line_col, 1.0, true);
+
+            if toast.is_some() {
+                let tt = panel_h + gap;
+                let r = s(12);
+                g.rrect(0, tt, w, hh, r, r, border_col, 0.95, false);
+                g.rrect(1, tt + 1, w - 1, hh - 1, r - 1, r - 1, theme.panel, 0.94, true);
+                let mw = s(3).max(2);
+                g.rrect(s(12), tt + s(12), s(12) + mw, hh - s(12), mw / 2, mw / 2, theme.cyan, 1.0, false);
             }
         }
 
         let bgr = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
         let font = |size: i32, weight: i32, italic: bool, face: &'static str| { let face = if face == "Segoe UI" { crate::lang::font(face) } else { face }; CreateFontW(-s(size), 0, 0, 0, weight, italic as u32, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(face).as_ptr()) };
-        let f_title = font(42, 900, true, "Segoe UI Black");
-        let f_bar = font(15, 700, false, "Segoe UI");
-        let f_row = font(19, 600, false, "Segoe UI");
-        let f_small = font(13, 700, false, "Segoe UI");
-        let f_foot = font(14, 500, false, "Segoe UI");
-        let f_arrow = font(28, 600, false, "Segoe UI");
+        let f_title = font(40, 800, false, "Segoe UI Black");
+        let f_bar = font(14, 700, false, "Segoe UI");
+        let f_row = font(18, 400, false, "Segoe UI");
+        let f_row_sel = font(18, 600, false, "Segoe UI");
+        let f_small = font(12, 600, false, "Segoe UI");
+        let f_foot = font(13, 400, false, "Segoe UI");
+        let f_arrow = font(24, 400, false, "Segoe UI");
         SetBkMode(dc, TRANSPARENT as i32);
         let text = |s_: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
             let t = wide(s_);
@@ -2640,54 +2730,27 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             SetTextColor(dc, bgr(col));
             DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, fmt | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
         };
-        let pad = s(22);
+        let rect = |l: i32, t: i32, r: i32, b: i32| RECT { left: l, top: t, right: r, bottom: b };
+        let fg_main = 0xe6e7ee;
         if !banner {
-            text("TEKILA TRAINER", rect(s(2), s(3), w + s(2), head + s(3)), 0x1a0826, f_title, DT_CENTER);
-            text("TEKILA TRAINER", rect(0, 0, w, head), 0xffffff, f_title, DT_CENTER);
+            text("TEKILA TRAINER", rect(0, 0, w, head), white, f_title, DT_CENTER);
         }
-        text(&title.to_uppercase(), rect(pad + s(2), head + s(2), w - pad - s(76), head + bar), theme.cyan, f_bar, DT_LEFT);
-        {
-            let (bw, bh) = (s(66), s(22));
-            let (bl, bt) = (w - pad - bw, head + s(2) + (bar - s(2) - bh) / 2);
-            let br = CreateSolidBrush(bgr(0x1a1533));
-            let pen = CreatePen(PS_SOLID, 1, bgr(0x3a2f63));
-            let (ob, op) = (SelectObject(dc, br), SelectObject(dc, pen));
-            RoundRect(dc, bl, bt, bl + bw, bt + bh, bh, bh);
-            SelectObject(dc, ob);
-            SelectObject(dc, op);
-            DeleteObject(br);
-            DeleteObject(pen);
-            text(&format!("{} / {}", (sel + 1).min(total), total), rect(bl, bt, bl + bw, bt + bh), theme.dim, f_small, DT_CENTER);
-        }
+        let counter = format!("{} / {}", (sel + 1).min(total), total);
+        text(&title.to_uppercase(), rect(pad + s(14), head, w - pad - s(80), head + bar), 0xf2f3f7, f_bar, DT_LEFT);
+        text(&counter, rect(w - pad - s(80), head, w - pad, head + bar), theme.dim, f_small, DT_RIGHT);
         for (i, (is_sel, l, tail, glow)) in lines.iter().enumerate() {
             let y = head + bar + rh * i as i32;
-            let (fg, dim) = if *is_sel { (0xffffff, 0xffe8f6) } else if *glow { (0xffffff, 0xffc4dc) } else { (0xf2f0fa, theme.dim) };
+            let (fg, dim, f) = if *is_sel { (white, 0xc9ccd8, f_row_sel) } else if *glow { (white, 0xffc4dc, f_row) } else { (fg_main, theme.dim, f_row) };
             let right = w - pad - scroll_w;
             let mut label_end = right;
             match tail {
                 Tail::Toggle(on) => {
-                    let (pw_, ph) = (s(52), s(22));
-                    let (l, t) = (right - pw_, y + (rh - ph) / 2);
-                    let (c, bc, tc) = if *on {
-                        (theme.cyan, theme.cyan, 0x061924)
-                    } else if *is_sel {
-                        (0x2a1438, 0xffb3dc, 0xffeef8)
-                    } else {
-                        (0x1a1530, 0x3b3161, theme.dim)
-                    };
-                    let br = CreateSolidBrush(bgr(c));
-                    let pen = CreatePen(PS_SOLID, 1, bgr(bc));
-                    let (ob, op) = (SelectObject(dc, br), SelectObject(dc, pen));
-                    RoundRect(dc, l, t, l + pw_, t + ph, ph, ph);
-                    SelectObject(dc, ob);
-                    SelectObject(dc, op);
-                    DeleteObject(br);
-                    DeleteObject(pen);
-                    text(if *on { tr("ON") } else { tr("OFF") }, rect(l, t, l + pw_, t + ph), tc, f_small, DT_CENTER);
-                    label_end = l - s(10);
+                    let l = right - s(34);
+                    text(if *on { tr("ON") } else { tr("OFF") }, rect(l - s(44), y, l - s(8), y + rh), if *on { theme.cyan } else { dim }, f_small, DT_RIGHT);
+                    label_end = l - s(50);
                 }
                 Tail::More(n) => {
-                    text("\u{203a}", rect(right - s(16), y - s(2), right, y + rh - s(2)), if *is_sel { 0xffffff } else { theme.cyan }, f_arrow, DT_RIGHT);
+                    text("\u{203a}", rect(right - s(16), y - s(2), right, y + rh - s(2)), if *is_sel { white } else { theme.dim }, f_arrow, DT_RIGHT);
                     if let Some(n) = n {
                         text(&n.to_string(), rect(right - s(90), y, right - s(22), y + rh), dim, f_small, DT_RIGHT);
                     }
@@ -2695,26 +2758,10 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                 }
                 Tail::Field(typing) => {
                     let active = *typing || *is_sel;
-                    let (bl, bt, br_, bb) = (s(10), y + s(4), w - s(10) - scroll_w, y + rh - s(4));
-                    let brush = CreateSolidBrush(bgr(if active { 0x1b1433 } else { 0x100d21 }));
-                    let pen = CreatePen(PS_SOLID, if active { s(2) } else { 1 }, bgr(if *typing { theme.cyan } else if active { theme.magenta } else { 0x392f5e }));
-                    let (ob, op) = (SelectObject(dc, brush), SelectObject(dc, pen));
-                    RoundRect(dc, bl, bt, br_, bb, bb - bt, bb - bt);
-                    let (cx, cy, rr) = (bl + s(20), y + rh / 2 - s(2), s(6));
-                    let ring = CreatePen(PS_SOLID, s(2), bgr(if active { theme.cyan } else { theme.dim }));
-                    SelectObject(dc, ring);
-                    SelectObject(dc, GetStockObject(NULL_BRUSH));
-                    Ellipse(dc, cx - rr, cy - rr, cx + rr, cy + rr);
-                    MoveToEx(dc, cx + rr * 7 / 10, cy + rr * 7 / 10, std::ptr::null_mut());
-                    LineTo(dc, cx + rr * 7 / 10 + s(5), cy + rr * 7 / 10 + s(5));
-                    SelectObject(dc, ob);
-                    SelectObject(dc, op);
-                    DeleteObject(brush);
-                    DeleteObject(pen);
-                    DeleteObject(ring);
+                    let (bl, br_) = (s(10), w - s(10) - scroll_w);
                     let tx = bl + s(38);
                     if *typing {
-                        text(&format!("{l}|"), rect(tx, y, br_ - s(12), y + rh), 0xffffff, f_row, DT_LEFT);
+                        text(&format!("{l}|"), rect(tx, y, br_ - s(12), y + rh), white, f_row, DT_LEFT);
                     } else {
                         text(tr("type to find anything, e.g. wanted"), rect(tx, y, br_ - s(56), y + rh), theme.dim, f_foot, DT_LEFT);
                         text("Tab", rect(br_ - s(52), y, br_ - s(14), y + rh), if active { theme.cyan } else { theme.dim }, f_small, DT_RIGHT);
@@ -2724,18 +2771,18 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                 Tail::Slider(v, ..) => {
                     let vr = rect(right - s(SLIDER_VALUE), y, right, y + rh);
                     if *is_sel {
-                        text(&format!("\u{2039} {v} \u{203a}"), vr, 0xffffff, f_small, DT_RIGHT);
+                        text(&format!("\u{2039} {v} \u{203a}"), vr, white, f_small, DT_RIGHT);
                     } else {
-                        text(v, vr, theme.cyan, f_small, DT_RIGHT);
+                        text(v, vr, 0xc9ccd8, f_small, DT_RIGHT);
                     }
-                    label_end = right - s(SLIDER_VALUE) - s(16) - s(SLIDER_BAR);
+                    label_end = right - s(SLIDER_VALUE) - s(20) - s(SLIDER_BAR);
                 }
                 Tail::None => {}
             }
-            text(l, rect(pad, y, label_end, y + rh), fg, f_row, DT_LEFT);
+            text(l, rect(pad, y, label_end, y + rh), fg, f, DT_LEFT);
         }
         if hint_h > 0 {
-            text(hint, rect(pad, head + bar + list_h, w - pad, head + bar + rows_h), 0xc5c0df, f_foot, DT_LEFT);
+            text(hint, rect(pad, head + bar + list_h, w - pad, head + bar + rows_h), 0xa9adbb, f_foot, DT_LEFT);
         }
         let close = key_name(KEY_OPEN.load(Ordering::Relaxed));
         let keys = match foot_keys {
@@ -2744,23 +2791,15 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             1 => format!("\u{2191}\u{2193} {}   \u{2192} {}   \u{2190} {}   Tab {}   {close} {}", tr("Move"), tr("Select"), tr("Back"), tr("Search"), tr("Close")),
             _ => format!("{}   \u{2191}\u{2193} {}   Enter {}   Esc {}", tr("Type to search"), tr("Move"), tr("Run"), tr("Cancel")),
         };
-        text(&keys, rect(0, head + bar + rows_h + s(2), w, panel_h), theme.dim, f_foot, DT_CENTER);
+        text(&keys, rect(s(10), head + bar + rows_h, w - s(10), panel_h), theme.dim, f_foot, DT_CENTER);
         if let Some(t) = &toast {
-            text(t, rect(pad, panel_h + gap, w - pad, hh), 0xf4f4fa, f_row, DT_LEFT);
+            text(t, rect(s(26), panel_h + gap, w - pad, hh), 0xf4f4fa, f_row, DT_LEFT);
         }
         GdiFlush();
-        for f in [f_title, f_bar, f_row, f_small, f_foot, f_arrow] {
+        for f in [f_title, f_bar, f_row, f_row_sel, f_small, f_foot, f_arrow] {
             DeleteObject(f);
         }
 
-        let mut a_map = vec![0u8; (w * hh) as usize];
-        for (r, a) in &alpha {
-            for y in r.top.max(0)..r.bottom.min(hh) {
-                for x in r.left.max(0)..r.right.min(w) {
-                    a_map[(y * w + x) as usize] = *a;
-                }
-            }
-        }
         for (p, &a) in px.iter_mut().zip(&a_map) {
             let m = |sh: u32| (((*p >> sh) & 0xff) * a as u32 / 255) << sh;
             *p = ((a as u32) << 24) | m(16) | m(8) | m(0);
