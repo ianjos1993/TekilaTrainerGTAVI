@@ -24,11 +24,8 @@ pub const GET_ID_OF_THIS_THREAD: u64 = 0x9410_969F_AAAD_A3CB;
 
 const EXPECT: u64 = u64::from_le_bytes([0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x83]);
 
-/// Prioritized every-frame GTA VI script natives for hooking our script-thread tick.
-/// If PLAYER_PED_ID is already hooked or overwritten by VODKA / TrueKeys / Kerosene / VISE,
-/// Tekila Trainer cleanly falls back to the next uncontested high-frequency native or chains an 0xE9 jump.
+/// Leave PLAYER_PED_ID free for PandaMart regardless of plugin load order.
 const TICK_CANDIDATES: &[(&str, u64)] = &[
-    ("PLAYER_PED_ID", PLAYER_PED_ID),
     ("GET_GAME_TIMER", 0x582C_0998_B098_1713),
     ("DOES_ENTITY_EXIST", 0xD1F0_E988_2BD4_2914),
     ("GET_ENTITY_COORDS", GET_ENTITY_COORDS),
@@ -115,7 +112,26 @@ fn scan(base: u64) -> HashMap<u64, u64> {
     for d in dup {
         ids.remove(&d);
     }
+    reserve_panda_player(&mut ids);
     ids
+}
+
+// Keep the reserved handler out of all selection passes, including retries.
+// native(PLAYER_PED_ID) will use the existing local player fallback.
+fn reserve_panda_player(ids: &mut HashMap<u64, u64>) {
+    if let Some(reserved) = ids.remove(&PLAYER_PED_ID) {
+        ids.retain(|_, site| *site != reserved);
+    }
+}
+
+#[test]
+fn panda_player_is_reserved_even_for_aliases_and_retries() {
+    let mut ids = HashMap::from([(PLAYER_PED_ID, 10), (123, 10), (GET_ENTITY_COORDS, 20)]);
+    reserve_panda_player(&mut ids);
+    reserve_panda_player(&mut ids);
+    assert_eq!(ids, HashMap::from([(GET_ENTITY_COORDS, 20)]));
+    assert!(!TICK_CANDIDATES.iter().any(|&(_, id)| id == PLAYER_PED_ID));
+    assert_eq!(TICK_CANDIDATES[0].0, "GET_GAME_TIMER");
 }
 
 extern "system" fn on_tick() {
@@ -311,6 +327,7 @@ fn try_install_from_handlers(h: &HashMap<u64, u64>) -> bool {
 }
 
 pub fn install(g: &Game) {
+    log!("scriptthread: PandaMart compatibility build, PLAYER_PED_ID reserved");
     GAME_BASE.store(g.base, Ordering::SeqCst);
     let h = HANDLERS.get_or_init(|| scan(g.base));
     let ok = try_install_from_handlers(h);
@@ -398,7 +415,7 @@ pub fn native(id: u64, args: &[u64]) -> Option<[u64; 4]> {
         unsafe { f(&mut ctx) };
         return Some([ret[0], ret[1], ret[2], ret[3]]);
     }
-    // Fallback if another mod overwrote PLAYER_PED_ID's signature before scan(): resolve directly from local_player!
+    // Resolve the local player without calling the handler reserved for PandaMart.
     if id == PLAYER_PED_ID {
         let base = GAME_BASE.load(Ordering::SeqCst);
         if base != 0 {
