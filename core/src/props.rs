@@ -33,7 +33,7 @@ pub fn data_text(name: &str) -> Option<String> {
 
 /// Copy bundled catalogs into the settings folder once, without overwriting user files.
 pub fn materialize_embedded() {
-    for name in ["vehicles.txt", "vehicle-names.txt", "ped-models.tsv", "weapons.txt", "locations.txt", "scenarios.txt"] {
+    for name in ["vehicles.txt", "vehicle-names.txt", "ped-models.tsv", "weapons.txt", "locations.txt", "scenarios.txt", "bombora-kit-mergulho.json"] {
         let Some(path) = crate::log::beside(name) else { continue };
         if path.exists() { continue; }
         let Some(bytes) = embedded(name) else { continue };
@@ -47,7 +47,7 @@ fn embedded(name: &str) -> Option<Vec<u8>> {
     macro_rules! files {
         ($($f:literal),*) => { match name { $($f => Some(include_bytes!(concat!(env!("WORLDSMITH_DATA"), "/", $f)).to_vec()),)* _ => None } };
     }
-    files!("vehicles.txt", "vehicle-names.txt", "ped-models.tsv", "weapons.txt", "locations.txt", "scenarios.txt")
+    files!("vehicles.txt", "vehicle-names.txt", "ped-models.tsv", "weapons.txt", "locations.txt", "scenarios.txt", "bombora-kit-mergulho.json")
 }
 
 #[cfg(not(feature = "embed"))]

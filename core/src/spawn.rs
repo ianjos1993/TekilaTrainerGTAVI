@@ -1454,9 +1454,9 @@ pub fn bombora_inspect(g: &Game) -> String {
     format!("{} {n} / {} {} -> {}", crate::lang::tr("Bombora items"), crate::lang::tr("presets matched"), matched.len(), if wrote { path.display().to_string() } else { crate::lang::tr("could not write the file").into() })
 }
 
-/// Items of the saved kit file `bombora-kit-mergulho.json` (an export from the inspect action), beside the log.
+/// Items of the saved kit file `bombora-kit-mergulho.json` (an export from the inspect action): the settings folder's copy, else the one built into the release.
 pub fn bombora_kit() -> Vec<u32> {
-    let text = crate::log::beside("bombora-kit-mergulho.json").and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let text = crate::props::data_text("bombora-kit-mergulho.json").unwrap_or_default();
     text.lines().filter_map(|l| l.split("\"item\": \"0x").nth(1)).filter_map(|r| u32::from_str_radix(r.split('"').next()?, 16).ok()).collect()
 }
 
