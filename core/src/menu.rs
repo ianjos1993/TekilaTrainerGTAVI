@@ -4109,6 +4109,7 @@ fn remove_game_wndproc() {
     let orig = ORIG_GAME_WNDPROC.swap(0, Ordering::SeqCst);
     if !gw.is_null() && orig != 0 {
         unsafe {
+            set_truekeys_overlay_prop(gw, false);
             let our = game_wndproc as *const () as usize as isize;
             let bumps = CURSOR_SHOW_BUMPS.load(Ordering::Relaxed);
             if bumps > 0 {
@@ -4445,6 +4446,20 @@ fn release_raw_input_capture() {
     }
 }
 
+unsafe fn set_truekeys_overlay_prop(hwnd: HWND, on: bool) {
+    if hwnd.is_null() {
+        return;
+    }
+    const PROP: *const u8 = b"TekilaTrainerOpen\0".as_ptr();
+    unsafe {
+        if on {
+            SetPropA(hwnd, PROP, 1usize as windows_sys::Win32::Foundation::HANDLE);
+        } else {
+            RemovePropA(hwnd, PROP);
+        }
+    }
+}
+
 unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
     unsafe {
         let changed = INTERACTIVE.swap(want, Ordering::Relaxed) != want;
@@ -4465,6 +4480,10 @@ unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | if want { SWP_SHOWWINDOW } else { SWP_NOACTIVATE },
             );
             if want {
+                set_truekeys_overlay_prop(h, true);
+                if let Some(gw) = gw {
+                    set_truekeys_overlay_prop(gw, true);
+                }
                 reset_ll_modifiers();
                 LL_CAPS.store((GetKeyState(0x14) & 1) != 0, Ordering::Relaxed);
                 sync_raw_input_capture(h, true, true);
@@ -4475,11 +4494,13 @@ unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
                     PostMessageW(gw, WM_TEKILA_INPUT_SYNC, 1, 0);
                 }
             } else {
+                set_truekeys_overlay_prop(h, false);
                 reset_ll_modifiers();
                 crate::dashboard::on_close();
                 arm_close_grace();
                 sync_raw_input_capture(h, false, false);
                 if let Some(gw) = gw.or_else(crate::shot::game_window) {
+                    set_truekeys_overlay_prop(gw, false);
                     PostMessageW(gw, WM_TEKILA_INPUT_SYNC, 0, 0);
                     if crate::game_focused() {
                         SetForegroundWindow(gw);
@@ -4490,6 +4511,10 @@ unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
         } else if want {
             // Keep Raw Input diverted (in case a port re-registered it), cursor unclipped,
             // and focus on Tekila while Modern UI stays open.
+            set_truekeys_overlay_prop(h, true);
+            if let Some(gw) = gw {
+                set_truekeys_overlay_prop(gw, true);
+            }
             sync_raw_input_capture(h, true, true);
             ClipCursor(std::ptr::null());
             if let Some(gw) = gw
