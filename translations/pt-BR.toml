@@ -882,3 +882,25 @@ language = "Português (Brasil)"
 "Switches to the wide neon mouse dashboard with vehicle and weapon icons" = "Alterna para o painel neon largo com mouse e ícones de veículos e armas"
 
 "Loadout name (optional)" = "Nome do conjunto (opcional)"
+
+"Tekila Trainer · Scroll the mouse wheel to navigate" = "Tekila Trainer · Use a roda do mouse para navegar"
+
+"Bombora items" = "Itens do Bombora"
+
+"Bombora preset" = "Preset do Bombora"
+
+"Inspect and export the Bombora" = "Inspecionar e exportar o Bombora"
+
+"Spawn a Bombora with the inspected setup" = "Criar um Bombora com a configuração inspecionada"
+
+"could not write the file" = "não foi possível gravar o arquivo"
+
+"inspect a Bombora first" = "inspecione um Bombora primeiro"
+
+"no Bombora near you" = "nenhum Bombora por perto"
+
+"not in this build" = "não existe nesta versão"
+
+"presets matched" = "presets compatíveis"
+
+"bombora-kit-mergulho.json not found" = "bombora-kit-mergulho.json não encontrado"

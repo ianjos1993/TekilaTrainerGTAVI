@@ -10,6 +10,7 @@
 //! 5 = Grand Touring Luxury
 //! 6 = Tactical / Stealth
 //! 7..=14 = eight additional minimal, digital and motorsport styles
+//! 30..=33 = racing-game styles (arcade street, circuit sim, drift boost, night run neon)
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use windows_sys::Win32::Foundation::RECT;
@@ -18,7 +19,7 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 
 use crate::toggles::{ClusterState, GEAR_NEUTRAL, GEAR_PARK, GEAR_REVERSE};
 
-pub const STYLE_COUNT: usize = 30;
+pub const STYLE_COUNT: usize = 34;
 pub const POS_COUNT: usize = 8;
 
 /// Currently selected speedometer style (`0..STYLE_COUNT`).
@@ -194,7 +195,11 @@ pub fn style_name(idx: usize, pt: bool) -> &'static str {
         26 => "Vice Sunset / Neon Wave",
         27 => if pt { "AR Glass / Ultra-Invisível" } else { "AR Glass / Ultra-Invisible" },
         28 => "Leonida Street Tuner",
-        _ => "Slimline Edge Bar",
+        29 => "Slimline Edge Bar",
+        30 => if pt { "Arcade de Rua" } else { "Arcade Street" },
+        31 => if pt { "Simulador de Circuito" } else { "Circuit Sim" },
+        32 => if pt { "Drift Nitro" } else { "Drift Boost" },
+        _ => if pt { "Corrida Noturna Neon" } else { "Night Run Neon" },
     }
 }
 
@@ -232,6 +237,10 @@ pub fn style_label(idx: usize) -> String {
             "AR Glass / Ultra-Invisível",
             "Leonida Street Tuner",
             "Slimline Edge Bar",
+            "Arcade de Rua",
+            "Simulador de Circuito",
+            "Drift Nitro",
+            "Corrida Noturna Neon",
         ]
     } else if lang == "ru" {
         [
@@ -265,6 +274,10 @@ pub fn style_label(idx: usize) -> String {
             "AR Glass / Ультра-прозрачный",
             "Leonida Street Tuner",
             "Slimline Edge Bar",
+            "Аркадный стритрейсинг",
+            "Симулятор трассы",
+            "Дрифт с нитро",
+            "Ночной заезд неон",
         ]
     } else if lang == "tr" {
         [
@@ -298,6 +311,10 @@ pub fn style_label(idx: usize) -> String {
             "AR Glass / Ultra Şeffaf",
             "Leonida Street Tuner",
             "Slimline Edge Bar",
+            "Arcade Sokak Yarışı",
+            "Pist Simülasyonu",
+            "Drift Nitro",
+            "Gece Yarışı Neon",
         ]
     } else if lang == "zh-CN" {
         [
@@ -331,6 +348,10 @@ pub fn style_label(idx: usize) -> String {
             "AR 玻璃超透明",
             "Leonida 街头改装",
             "超薄底部边缘条",
+            "街机街头竞速",
+            "赛道模拟仪表",
+            "漂移氮气",
+            "夜跑霓虹",
         ]
     } else {
         [
@@ -364,6 +385,10 @@ pub fn style_label(idx: usize) -> String {
             "AR Glass / Ultra-Invisible",
             "Leonida Street Tuner",
             "Slimline Edge Bar",
+            "Arcade Street",
+            "Circuit Sim",
+            "Drift Boost",
+            "Night Run Neon",
         ]
     };
     names[idx % STYLE_COUNT].to_string()
@@ -400,7 +425,11 @@ pub fn style_short_name(idx: usize, pt: bool) -> &'static str {
         26 => "Vice Sunset",
         27 => "AR Glass",
         28 => "Street Tuner",
-        _ => "Slimline Bar",
+        29 => "Slimline Bar",
+        30 => "Arcade",
+        31 => if pt { "Circuito" } else { "Circuit Sim" },
+        32 => "Drift",
+        _ => if pt { "Noturna" } else { "Night Run" },
     }
 }
 
@@ -562,6 +591,10 @@ pub fn render_style(idx: usize, inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<
         27 => render_concept_ar_glass(inp),
         28 => render_concept_street_tuner(inp),
         29 => render_concept_slimline_bar(inp),
+        30 => render_racing_arcade_street(inp),
+        31 => render_racing_circuit_sim(inp),
+        32 => render_racing_drift_boost(inp),
+        33 => render_racing_night_run(inp),
         _ => None,
     }?;
     let frame = if (7..=14).contains(&(idx % STYLE_COUNT)) {
@@ -4618,6 +4651,228 @@ fn render_concept_slimline_bar(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u
     draw_nitro_icon(&mut cv, s(494.0), s(46.0), k * 0.56, n_col);
     cv.text("NITRO", s(504.0), s(35.0), s(568.0), s(45.0), 0x9aa4b4, s(6.8), 700, false, DT_LEFT);
     draw_smooth_bar(&mut cv, s(504.0), s(47.0), s(568.0), s(50.5), nos_f, 0x7dd3fc, 0xffd166, 0x2c303c, 0.85);
+
+    cv.finish()
+}
+
+// ============================================================================
+// STYLES 30..=33: RACING-GAME HUDS (arcade street, circuit sim, drift, night neon)
+// ============================================================================
+
+fn redline_k(inp: &SpeedoInput<'_>, max_k: i32) -> i32 {
+    (inp.redline_frac * max_k as f32).ceil() as i32
+}
+
+// STYLE 30: ARCADE STREET (270° segmented RPM ring, big italic speed, slanted gear tag, nitro bar)
+fn render_racing_arcade_street(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let w = s(260.0).round() as i32;
+    let mut cv = Canvas::new(w, w);
+    let (cx, cy) = (w as f32 * 0.5, w as f32 * 0.5);
+    let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
+    let red = inp.redline_frac;
+
+    cv.circle(cx, cy, s(122.0), 0x07080e, 0.84);
+    draw_curved_rpm_segments(
+        &mut cv, cx, cy, s(100.0), s(117.0), 225.0, 270.0, 36, 2.4, rpm_f,
+        |f| if f >= red { 0xff2d3a } else { lerp_col(0xf4f6fb, 0xffa21a, f / red.max(0.01)) },
+        |f| if f >= red { 0x4a1418 } else { 0x262a36 },
+        0.98,
+        0.78,
+    );
+    let max_k = inp.rpm_top_k.clamp(5, 12);
+    draw_rpm_ticks_and_nums(
+        &mut cv, cx, cy, s(88.0), s(96.0), s(77.0), 225.0, 270.0, max_k, redline_k(inp, max_k),
+        0xc9d2e0, 0xff2d3a, 0xe8eef8, s(11.0), k,
+    );
+    draw_arc_pointer(&mut cv, cx, cy, s(86.0), s(120.0), 225.0 - rpm_f * 270.0, s(2.2), 0xff7a1a, 0xff4a1a);
+
+    cv.text(speed_text(inp), cx - s(70.0), cy - s(40.0), cx + s(70.0), cy + s(18.0), 0xffffff, s(56.0), 900, true, DT_CENTER);
+    cv.text(inp.unit.to_uppercase(), cx - s(40.0), cy + s(16.0), cx + s(40.0), cy + s(32.0), 0x9aa4b8, s(11.0), 700, true, DT_CENTER);
+
+    let g_bg = if inp.near_redline && inp.blink { 0xff2d3a } else { 0xff7a1a };
+    cv.fill_slanted(cx - s(22.0), cy + s(38.0), cx + s(16.0), cy + s(68.0), s(6.0), g_bg, 0.96);
+    cv.text(inp.gear_str(), cx - s(22.0), cy + s(38.0), cx + s(22.0), cy + s(68.0), 0x0a0a10, s(24.0), 900, true, DT_CENTER);
+
+    let fuel_f = inp.fuel_shown.unwrap_or(0.0);
+    let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
+    let f_col = if low_fuel { 0xff2d3a } else { 0xffa21a };
+    draw_fuel_icon(&mut cv, cx - s(56.0), cy + s(87.0), k * 0.78, f_col);
+    draw_smooth_bar(&mut cv, cx - s(44.0), cy + s(84.0), cx + s(54.0), cy + s(90.0), fuel_f, f_col, 0xffe14d, 0x1c2030, 0.95);
+    let n_col = if inp.has_nitro() { 0x38c8ff } else { 0x4b5368 };
+    draw_nitro_icon(&mut cv, cx - s(56.0), cy + s(101.0), k * 0.78, n_col);
+    draw_smooth_bar(&mut cv, cx - s(44.0), cy + s(98.0), cx + s(54.0), cy + s(104.0), inp.nitro_frac(), 0x00b4ff, 0x9b5cff, 0x1c2030, 0.95);
+
+    cv.finish()
+}
+
+// STYLE 31: CIRCUIT SIM (needle tachometer with numbered scale, shift lights, big gear, telemetry bars)
+fn render_racing_circuit_sim(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let (w, h) = (s(360.0).round() as i32, s(200.0).round() as i32);
+    let mut cv = Canvas::new(w, h);
+    let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
+    let red = inp.redline_frac;
+
+    cv.fill_rrect(s(4.0), s(4.0), w as f32 - s(4.0), h as f32 - s(4.0), s(18.0), 0x0a0d12, 0.88);
+    cv.stroke_rrect(s(4.0), s(4.0), w as f32 - s(4.0), h as f32 - s(4.0), s(18.0), s(1.2), |_, py| lerp_col(0x4a5468, 0x1f2530, py / h as f32), 0.90);
+
+    // Tachometer
+    let (cx, cy) = (s(104.0), s(104.0));
+    cv.circle(cx, cy, s(88.0), 0x05070a, 0.92);
+    cv.draw_arc(cx, cy, s(84.0), s(87.0), 0.0, 359.5, 1.0, |_| 0x5a6477, |_| 0x5a6477, 0.90);
+    cv.draw_arc(cx, cy, s(72.0), s(80.0), 210.0 - red * 240.0, (1.0 - red) * 240.0, 1.0, |_| 0xc8202e, |_| 0xc8202e, 0.80);
+    cv.draw_arc(cx, cy, s(64.0), s(68.0), 210.0, 240.0, rpm_f, |f| lerp_col(0x2fd3ff, 0xffffff, f), |_| 0x1a1f28, 0.95);
+    let max_k = inp.rpm_top_k.clamp(5, 12);
+    draw_rpm_ticks_and_nums(
+        &mut cv, cx, cy, s(72.0), s(81.0), s(54.0), 210.0, 240.0, max_k, redline_k(inp, max_k),
+        0xd8dee8, 0xff3040, 0xf2f5fa, s(11.0), k,
+    );
+    let rad = (210.0 - rpm_f * 240.0f32).to_radians();
+    let (nx, ny) = (cx + rad.cos() * s(80.0), cy - rad.sin() * s(80.0));
+    cv.glow((cx + nx) * 0.5, (cy + ny) * 0.5, s(30.0), 0xff5a1f, 0.18);
+    cv.line(cx, cy, nx, ny, s(1.6), 0xff5a1f, 0.98);
+    cv.circle(cx, cy, s(8.0), 0x1c2028, 0.98);
+    cv.circle(cx, cy, s(3.5), 0xff5a1f, 0.98);
+    cv.text("x1000 RPM", cx - s(40.0), cy + s(26.0), cx + s(40.0), cy + s(40.0), 0x7d8798, s(9.0), 700, false, DT_CENTER);
+
+    // Shift lights
+    for i in 0..10 {
+        let frac = i as f32 / 9.0;
+        let x = s(216.0 + i as f32 * 13.5);
+        let (col, lit) = if inp.near_redline {
+            (0x3a8bff, inp.blink)
+        } else {
+            (if i < 4 { 0x2ee86b } else if i < 7 { 0xffd23a } else { 0xff3040 }, rpm_f >= 0.55 + frac * 0.4 * red)
+        };
+        if lit {
+            cv.glow(x, s(26.0), s(7.0), col, 0.5);
+            cv.circle(x, s(26.0), s(4.0), col, 0.98);
+        } else {
+            cv.circle(x, s(26.0), s(3.6), 0x262b36, 0.90);
+        }
+    }
+
+    // Gear + speed
+    let g_col = if inp.near_redline && inp.blink { 0xff3040 } else { 0xffffff };
+    cv.text(inp.gear_str(), s(206.0), s(38.0), s(270.0), s(114.0), g_col, s(64.0), 800, false, DT_CENTER);
+    cv.text(if inp.pt { "MARCHA" } else { "GEAR" }, s(206.0), s(114.0), s(270.0), s(128.0), 0x7d8798, s(9.0), 700, false, DT_CENTER);
+    cv.text(speed_text(inp), s(270.0), s(50.0), s(346.0), s(98.0), 0xffffff, s(34.0), 800, false, DT_RIGHT);
+    cv.text(inp.unit.to_uppercase(), s(270.0), s(98.0), s(346.0), s(114.0), 0x7d8798, s(10.0), 700, false, DT_RIGHT);
+    cv.line(s(212.0), s(140.0), s(346.0), s(140.0), s(0.6), 0x2a303c, 0.9);
+
+    // Fuel + nitro
+    let fuel_f = inp.fuel_shown.unwrap_or(0.0);
+    let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
+    let f_col = if low_fuel { 0xff3040 } else { 0xffd23a };
+    draw_fuel_icon(&mut cv, s(220.0), s(158.0), k * 0.78, f_col);
+    draw_smooth_bar(&mut cv, s(234.0), s(155.0), s(300.0), s(161.0), fuel_f, f_col, 0xfff1b0, 0x1c2230, 0.95);
+    cv.text(inp.fuel_pct_str(), s(302.0), s(150.0), s(346.0), s(166.0), 0xe6ebf2, s(10.0), 700, false, DT_RIGHT);
+    let n_col = if inp.has_nitro() { 0x38c8ff } else { 0x4b5368 };
+    draw_nitro_icon(&mut cv, s(220.0), s(180.0), k * 0.78, n_col);
+    draw_smooth_bar(&mut cv, s(234.0), s(177.0), s(300.0), s(183.0), inp.nitro_frac(), 0x00b4ff, 0x80f0ff, 0x1c2230, 0.95);
+    cv.text(inp.nitro_short_str(), s(302.0), s(172.0), s(346.0), s(188.0), 0xe6ebf2, s(10.0), 700, false, DT_RIGHT);
+
+    cv.finish()
+}
+
+// STYLE 32: DRIFT BOOST (slanted plate, ascending RPM bars, huge italic speed, slanted gear, vertical boost meter)
+fn render_racing_drift_boost(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let (w, h) = (s(420.0).round() as i32, s(150.0).round() as i32);
+    let mut cv = Canvas::new(w, h);
+    let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
+    let red = inp.redline_frac;
+    let r = w as f32 - s(30.0);
+
+    cv.fill_slanted(s(12.0), s(8.0), r, h as f32 - s(8.0), s(18.0), 0x0b0b10, 0.86);
+    cv.fill_slanted(s(12.0), h as f32 - s(14.0), r, h as f32 - s(8.0), s(1.0), 0xff3d7f, 0.95);
+
+    cv.ascending_rpm_bars(
+        s(38.0), s(58.0), r - s(62.0), s(6.0), s(30.0), 20, s(3.0), s(6.0), rpm_f,
+        |f| if f >= red { 0xff2a3d } else { lerp_col(0xffe14d, 0xff7a1a, f / red.max(0.01)) },
+        |f| if f >= red { 0x3a1418 } else { 0x2a2a34 },
+    );
+
+    cv.text(speed_text(inp), s(36.0), s(58.0), s(220.0), s(132.0), 0xffffff, s(66.0), 900, true, DT_RIGHT);
+    cv.text(inp.unit.to_uppercase(), s(226.0), s(104.0), s(284.0), s(124.0), 0xb4b4c4, s(12.0), 700, true, DT_LEFT);
+
+    let g_bg = if inp.near_redline && inp.blink { 0xff2a3d } else { 0xffe14d };
+    cv.fill_slanted(s(290.0), s(66.0), s(340.0), s(126.0), s(10.0), g_bg, 0.96);
+    cv.text(inp.gear_str(), s(294.0), s(66.0), s(346.0), s(126.0), 0x0b0b10, s(42.0), 900, true, DT_CENTER);
+
+    // Vertical nitro and fuel meters
+    let fuel_f = inp.fuel_shown.unwrap_or(0.0);
+    let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
+    let (bt, bb) = (s(70.0), s(124.0));
+    let seg_h = (bb - bt - s(2.0) * 7.0) / 8.0;
+    let meters: [(f32, f32, u32, u32); 2] = [
+        (s(352.0), inp.nitro_frac(), 0x00c8ff, 0xb26bff),
+        (s(372.0), fuel_f, if low_fuel { 0xff2a3d } else { 0xff7a1a }, if low_fuel { 0xff2a3d } else { 0xffe14d }),
+    ];
+    for (bl, frac, c0, c1) in meters {
+        for i in 0..8 {
+            let y1 = bb - i as f32 * (seg_h + s(2.0));
+            let f = (i as f32 + 0.5) / 8.0;
+            let lit = frac > 0.005 && (i as f32 / 8.0) < frac;
+            let col = if lit { lerp_col(c0, c1, f) } else { 0x2a2a34 };
+            cv.fill_slanted(bl, y1 - seg_h, bl + s(14.0), y1, s(2.0), col, if lit { 0.96 } else { 0.6 });
+        }
+    }
+    draw_nitro_icon(&mut cv, s(359.0), bt - s(10.0), k * 0.7, if inp.has_nitro() { 0x38c8ff } else { 0x4b5368 });
+    draw_fuel_icon(&mut cv, s(379.0), bt - s(10.0), k * 0.7, if low_fuel { 0xff2a3d } else { 0xffa21a });
+
+    cv.finish()
+}
+
+// STYLE 33: NIGHT RUN NEON (glowing 300° needle dial, neon gradient RPM band, nitro inner arc, gear pod)
+fn render_racing_night_run(inp: &SpeedoInput<'_>) -> Option<(i32, i32, Vec<u32>)> {
+    let k = (inp.client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let w = s(250.0).round() as i32;
+    let mut cv = Canvas::new(w, w);
+    let (cx, cy) = (w as f32 * 0.5, w as f32 * 0.5);
+    let rpm_f = (inp.rpm_shown / inp.rpm_top).clamp(0.0, 1.0);
+    let red = inp.redline_frac;
+
+    cv.circle(cx, cy, s(118.0), 0x06040e, 0.86);
+    cv.glow(cx, cy, s(120.0), 0x7a2cff, 0.14);
+    cv.draw_arc(cx, cy, s(112.0), s(115.0), 0.0, 359.5, 1.0, |f| lerp_col(0x00e5ff, 0xff2fd0, f), |_| 0, 0.90);
+    cv.draw_arc(
+        cx, cy, s(92.0), s(104.0), 240.0, 300.0, rpm_f,
+        |f| if f >= red { 0xff2f5a } else { lerp_col(0x00e5ff, 0xff2fd0, f / red.max(0.01)) },
+        |_| 0x1a1630,
+        0.96,
+    );
+    let max_k = inp.rpm_top_k.clamp(5, 12);
+    draw_rpm_ticks_and_nums(
+        &mut cv, cx, cy, s(83.0), s(90.0), s(72.0), 240.0, 300.0, max_k, redline_k(inp, max_k),
+        0x9fa8ff, 0xff2f5a, 0xe6e9ff, s(10.0), k,
+    );
+    cv.draw_arc(cx, cy, s(56.0), s(60.0), 220.0, 80.0, inp.nitro_frac(), |f| lerp_col(0x00c8ff, 0x9b5cff, f), |_| 0x1a1630, 0.95);
+    // Fuel fills bottom-up on the right, mirroring the nitro arc
+    let fuel_f = inp.fuel_shown.unwrap_or(0.0);
+    let low_fuel = inp.fuel_shown.is_some() && !inp.cl.infinite_fuel && fuel_f <= 0.20;
+    let f_col = if low_fuel { 0xff2f5a } else { 0xffb020 };
+    cv.draw_arc(cx, cy, s(56.0), s(60.0), 40.0, 80.0, 1.0, |f| if 1.0 - f < fuel_f { lerp_col(f_col, 0xff2fd0, f) } else { 0x1a1630 }, |_| 0x1a1630, 0.95);
+    draw_nitro_icon(&mut cv, cx - s(47.0), cy - s(34.0), k * 0.72, if inp.has_nitro() { 0x38c8ff } else { 0x4b5368 });
+    draw_fuel_icon(&mut cv, cx + s(47.0), cy - s(34.0), k * 0.72, f_col);
+    draw_arc_pointer(&mut cv, cx, cy, s(14.0), s(104.0), 240.0 - rpm_f * 300.0, s(1.8), 0xffffff, 0xff2fd0);
+    cv.circle(cx, cy, s(9.0), 0xff2fd0, 0.95);
+    cv.circle(cx, cy, s(6.0), 0x06040e, 0.98);
+
+    cv.text(speed_text(inp), cx - s(60.0), cy + s(14.0), cx + s(60.0), cy + s(54.0), 0xffffff, s(38.0), 800, true, DT_CENTER);
+    cv.text(inp.unit.to_uppercase(), cx - s(40.0), cy + s(52.0), cx + s(40.0), cy + s(66.0), 0xa59ccc, s(10.0), 700, false, DT_CENTER);
+
+    let g_ring = if inp.near_redline && inp.blink { 0xff2f5a } else { 0x00e5ff };
+    let gy = cy + s(100.0);
+    cv.glow(cx, gy, s(26.0), g_ring, 0.35);
+    cv.circle(cx, gy, s(18.0), g_ring, 0.95);
+    cv.circle(cx, gy, s(15.5), 0x120a24, 0.98);
+    cv.text(inp.gear_str(), cx - s(16.0), gy - s(15.0), cx + s(16.0), gy + s(15.0), 0xffffff, s(20.0), 900, false, DT_CENTER);
 
     cv.finish()
 }

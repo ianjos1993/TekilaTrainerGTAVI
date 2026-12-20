@@ -1450,10 +1450,8 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         status_text
     } else if !tooltip.is_empty() {
         tooltip
-    } else if pt {
-        "Tekila Trainer — Baseado em worldsmith (GPL-3.0) · Use o scroll do mouse para navegar".into()
     } else {
-        "Tekila Trainer — Based on worldsmith (GPL-3.0) · Scroll mouse wheel to browse".into()
+        tr("Tekila Trainer · Scroll the mouse wheel to navigate").into()
     };
     texts.push(TextDraw {
         text: footer_msg,

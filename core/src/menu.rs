@@ -437,7 +437,7 @@ pub(crate) const SECTIONS: [(&str, &str, &[usize]); 33] = [
     ("Bullets & explosions", "One-hit kill, impact gun, fire and explosive bullets, explosion type, size and sound", &[242, 243, TOGGLE + 37, TOGGLE + 10, 298, 299, 300]),
     ("My vehicles", "Your own cars: bring, claim, call, copy, remove, tracker, autopilot", &[71, 22, 34, 20, 21, 32, 72, 253]),
     ("Vehicle tuning", "Max out, boost, jump, grip, brakes, power, nitrous", &[33, 37, 250, 246, 247, 248, 249, TOGGLE + 7]),
-    ("Vehicle looks", "Clean or filthy, random looks, paint, finish, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12]),
+    ("Vehicle looks", "Clean or filthy, random looks, paint, finish, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12, 307, 308, 309]),
     ("Controls", "Engine, lights, doors, indicators, locks, speedometer", &[67, 68, 232, 233, 69, 235, 236, 70, 40, 251, 252, SUB + 27]),
     ("Playable characters", "Play as Vicki, Mandy, or back to yourself", &[81, 82, 78]),
     ("Your character", "Customize who you play: take off or put back your clothes, copy the nearest person's look, body", &[60, 90, 258, 305, SUB + 20]),
@@ -639,6 +639,11 @@ fn load(file: &str, kind: Kind, keep: impl Fn(&str, f32) -> bool) -> Vec<Entry> 
         v.sort_by(|a, b| a.name.cmp(&b.name));
     }
     v.dedup_by(|a, b| a.hash == b.hash);
+    if kind == Kind::Vehicle && let Some(k) = v.iter().position(|e| e.hash == crate::spawn::BOMBORA) {
+        let mut kit = Entry { name: BOMBORA_KIT.into(), display: None, hash: v[k].hash, size: v[k].size, path: v[k].path.clone() };
+        *kit.path.last_mut().unwrap() = BOMBORA_KIT.into();
+        v.insert(k + 1, kit);
+    }
     if kind == Kind::Vehicle && !display_names.is_empty() {
         let mapped = v.iter().filter(|e| e.display.is_some()).count();
         log!("menu: vehicle display names loaded ({mapped}/{} matched)", v.len());
@@ -902,6 +907,9 @@ fn row_label(m: &Menu, r: &Row) -> String {
             304 => tr("Wear diving suit").into(),
             305 => tr("Tactical outfit").into(),
             306 => tr("Take off diving suit").into(),
+            307 => crate::spawn::bombora_label(),
+            308 => tr("Inspect and export the Bombora").into(),
+            309 => tr("Spawn a Bombora with the inspected setup").into(),
             235 => format!("{}: {}", tr("Left indicator"), if crate::car::IND_LEFT.load(Ordering::Relaxed) { "on" } else { "off" }),
             236 => format!("{}: {}", tr("Right indicator"), if crate::car::IND_RIGHT.load(Ordering::Relaxed) { "on" } else { "off" }),
             216 => tr("Credits").into(),
@@ -989,7 +997,22 @@ pub(crate) fn spawn_unique(g: &Game, name: &str, hash: u64, size: f32, set: &str
     if v != 0 && crate::spawn::install_item(g, v, item) { format!("{r}, {set}") } else { format!("{r} ({set} {})", tr("not installed")) }
 }
 
+/// Menu entry that spawns the Bombora with the diving kit saved in `bombora-kit-mergulho.json`.
+const BOMBORA_KIT: &str = "Bombora Kit Mergulho";
+
 pub(crate) fn spawn_entry(g: &Game, kind: Kind, name: &str, hash: u64, size: f32) -> String {
+    if name == BOMBORA_KIT && hash == crate::spawn::BOMBORA {
+        let items = crate::spawn::bombora_kit();
+        if items.is_empty() {
+            return tr("bombora-kit-mergulho.json not found").into();
+        }
+        let r = spawn_entry(g, kind, "Bombora", hash, size);
+        let v = crate::spawn::LAST_VEHICLE.load(Ordering::Relaxed);
+        if v != 0 {
+            crate::spawn::install_items(g, v, &items);
+        }
+        return r;
+    }
     let Some((_, p, f)) = me(g) else { return tr("no player").into() };
     let Some(model) = crate::spawn::model_by_hash(g, hash) else { return tr("{name}: not in this build").replacen("{name}", name, 1) };
     let ahead = match kind {
@@ -1108,6 +1131,20 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         304 => return crate::outfit::wear_diving_suit(g),
         305 => return crate::outfit::wear_tactical(g),
         306 => return crate::outfit::take_off_diving_suit(g),
+        307 => return crate::spawn::bombora_step(g, true),
+        308 => return crate::spawn::bombora_inspect(g),
+        309 => {
+            let items = crate::spawn::bombora_replica();
+            if items.is_empty() {
+                return tr("inspect a Bombora first").into();
+            }
+            let r = spawn_entry(g, Kind::Vehicle, "Bombora", crate::spawn::BOMBORA, 5.0);
+            let v = crate::spawn::LAST_VEHICLE.load(Ordering::Relaxed);
+            if v != 0 {
+                crate::spawn::install_items(g, v, &items);
+            }
+            return r;
+        }
         _ => {}
     }
     let Some((ped, p, f)) = me(g) else { return tr("no player").into() };
@@ -1456,6 +1493,7 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         243 => at(crate::kextras::IMPACT_GUN_IDX.load(Ordering::Relaxed), 6),
         246 => at(crate::kextras::VEH_JUMP_IDX.load(Ordering::Relaxed), 4),
         247 => at(crate::kextras::VEH_GRIP_IDX.load(Ordering::Relaxed), 6),
+        307 => at1(crate::spawn::BOMBORA_IDX.load(Ordering::Relaxed), crate::spawn::BOMBORA_N.load(Ordering::Relaxed)),
         248 => at(crate::kextras::VEH_BRAKE_IDX.load(Ordering::Relaxed), 6),
         249 => at(crate::kextras::VEH_POWER_IDX.load(Ordering::Relaxed), 5),
         254 => at(crate::kextras::WORLD_GRAVITY_IDX.load(Ordering::Relaxed), 4),
@@ -1493,6 +1531,7 @@ fn slide_back(g: &Game, i: usize) -> String {
         243 => crate::kextras::step_impact_gun(false),
         246 => crate::kextras::step_veh_jump_height(false),
         247 => crate::kextras::step_veh_grip(false),
+        307 => crate::spawn::bombora_step(g, false),
         248 => crate::kextras::step_veh_brake(false),
         249 => crate::kextras::step_veh_power(false),
         254 => crate::kextras::step_gravity(false),
@@ -2054,7 +2093,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                 m.status = crate::people::choose(hash, &name);
                 return None;
             }
-            let variants = if kind == Kind::Vehicle { crate::spawn::unique_variants(g, hash) } else { vec![] };
+            let variants = if kind == Kind::Vehicle && name != BOMBORA_KIT { crate::spawn::unique_variants(g, hash) } else { vec![] };
             if variants.is_empty() {
                 let g = *g;
                 job = Some(Box::new(move || spawn_entry(&g, kind, &name, hash, size)));
@@ -2186,6 +2225,9 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             304 => "Puts the saved diving suit back on anywhere; save it once first",
             305 => "Tactical shirt, cargo pants, boots, body armor and a ski mask (Jason or Lucia)",
             306 => "Takes the diving suit off and puts back the clothes you wore before it",
+            307 => "Left / Right applies one of 23 candidate presets to the Bombora near you, no respawn (experimental)",
+            308 => "Writes the Bombora's installed items, slots and matching presets to tekila-bombora.json",
+            309 => "Spawns a Bombora and installs the items found by the last inspect",
             234 => "Switches to the wide neon mouse dashboard with vehicle and weapon icons",
             237 => "Left / Right cycles twenty-two vehicle dashboard styles; saved between runs",
             238 => "Left / Right moves the speedometer HUD to 8 screen positions; saved between runs",
@@ -5090,7 +5132,7 @@ mod tests {
         let found: Vec<usize> = (0..320).filter(|&id| slider(id).is_some()).collect();
         assert_eq!(
             found,
-            vec![12, 31, 41, 42, 43, 46, 52, 55, 56, 64, 66, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228, 237, 238, 240, 241, 243, 246, 247, 248, 249, 254, 298, 299],
+            vec![12, 31, 41, 42, 43, 46, 52, 55, 56, 64, 66, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228, 237, 238, 240, 241, 243, 246, 247, 248, 249, 254, 298, 299, 307],
             "update this test whenever adding/removing a slider so both + and - are verified"
         );
         // Verify pure-state sliders work in both directions via slide_back and forward actions.

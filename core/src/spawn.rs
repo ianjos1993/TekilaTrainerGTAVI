@@ -1329,14 +1329,140 @@ pub fn palette(g: &Game, veh: u64, vs: u64) -> Vec<u32> {
 }
 
 pub fn apply_vehicle_preset(g: &Game, veh: u64, name: u32) -> usize {
-    let Some(&o) = preset_objects(g).get(&name) else {
+    let Some(items) = preset_items(g, name) else {
         log!("vehicle preset {name:#x}: no object");
         return 0;
     };
+    install_items(g, veh, &items)
+}
+
+fn preset_items(g: &Game, name: u32) -> Option<Vec<u32>> {
+    let &o = preset_objects(g).get(&name)?;
     let n = read::<u32>(o + 0x24).unwrap_or(0).min(512);
     let list = read::<u64>(o + 0x28).unwrap_or(0);
-    let items: Vec<u32> = (0..u64::from(n)).filter_map(|k| read::<u32>(list + 4 * k)).collect();
-    install_items(g, veh, &items)
+    Some((0..u64::from(n)).filter_map(|k| read::<u32>(list + 4 * k)).collect())
+}
+
+/// Hashes of the items installed on a vehicle (its customisation component's item list).
+pub fn installed_items(g: &Game, veh: u64) -> Vec<u32> {
+    let g = *g;
+    crate::gamethread::call(move || unsafe {
+        let comp_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(g.base + 0x04e6_8150);
+        let comp = comp_of(read::<u32>(veh + 0x9c).unwrap_or(0));
+        if !ptr_ok(comp) {
+            return vec![];
+        }
+        let (n, list) = (read::<u32>(comp + 0x304).unwrap_or(0), read::<u64>(comp + 0x308).unwrap_or(0));
+        (0..u64::from(n.min(512))).filter_map(|i| read::<u64>(list + 8 * i)).filter_map(|d| read::<u32>(d + 0x20)).collect()
+    })
+    .unwrap_or_default()
+}
+
+// ---- Experimental: Bombora presets, inspect and replicate ----------------------------------
+
+pub const BOMBORA: u64 = 0xC82C_4ABA_AC78_97A2;
+
+/// Candidate presets (unverified source). Each is checked against the game's own registries before use.
+pub const BOMBORA_PRESETS: [u32; 23] = [
+    0xC1A7_3BDD, 0xB654_17B3, 0xDCCB_F737, 0xEB17_C5B2, 0x3324_3F4A, 0x649D_FB65, 0x0E53_E69D, 0x008E_CB13, 0x9809_0C68, 0x67F7_6ADF, 0xB1A9_F61C, 0x3B85_1929,
+    0x749A_0B52, 0xFAA9_709C, 0xA993_CE72, 0x584E_ABE9, 0x8335_01B5, 0xB3BB_E2C2, 0x144B_23E3, 0x1FFA_B174, 0xF234_60DC, 0xDCF0_EE51, 0xEF1F_0416,
+];
+
+/// Candidate slots: cargo, exterior props, interior props.
+const BOMBORA_SLOTS: [(u32, &str); 3] = [(0xD450_D996, "cargo"), (0x232D_2B5F, "exterior_props"), (0xAC89_920D, "interior_props")];
+
+/// 0 = none applied yet, k = preset k - 1 of `BOMBORA_PRESETS`.
+pub static BOMBORA_IDX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+static REPLICA: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+fn bombora_vehicle(g: &Game) -> Option<u64> {
+    let v = nearest_vehicle(g, 8.0).unwrap_or_else(|| LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed));
+    (v != 0 && vehicle_model_hash(v) == Some(BOMBORA)).then_some(v)
+}
+
+/// Number of presets in the list in use (the candidates until the first step).
+pub static BOMBORA_N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(BOMBORA_PRESETS.len());
+
+static BOMBORA_LIST: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// Candidates the game knows; when none are known, the game's own presets and parts for the Bombora.
+fn bombora_list(g: &Game) -> Vec<u32> {
+    let mut l = BOMBORA_LIST.lock().unwrap();
+    if l.is_empty() {
+        let known: Vec<u32> = BOMBORA_PRESETS.iter().copied().filter(|p| preset_objects(g).contains_key(p) || item_defs(g).contains_key(p)).collect();
+        *l = if known.is_empty() { presets_all(g, BOMBORA).into_iter().map(|p| p.0).collect() } else { known };
+        log!("bombora: {} candidates known; list in use: {:x?}", BOMBORA_PRESETS.len() - BOMBORA_PRESETS.iter().filter(|p| !l.contains(p)).count(), *l);
+        BOMBORA_N.store(l.len().max(1), std::sync::atomic::Ordering::Relaxed);
+    }
+    l.clone()
+}
+
+pub fn bombora_label() -> String {
+    let (k, list) = (BOMBORA_IDX.load(std::sync::atomic::Ordering::Relaxed), BOMBORA_LIST.lock().unwrap());
+    match list.get(k.wrapping_sub(1)) {
+        None => format!("{}: {}", crate::lang::tr("Bombora preset"), crate::lang::tr("none")),
+        Some(h) => format!("{}: {k}/{} ({h:#010x})", crate::lang::tr("Bombora preset"), list.len()),
+    }
+}
+
+/// Step to the next or previous candidate preset and apply it to the Bombora in reach, without respawning it.
+pub fn bombora_step(g: &Game, fwd: bool) -> String {
+    use std::sync::atomic::Ordering::Relaxed;
+    let list = bombora_list(g);
+    let n = list.len();
+    if n == 0 {
+        return crate::lang::tr("not in this build").into();
+    }
+    let k = BOMBORA_IDX.load(Relaxed);
+    let k = if fwd { k % n + 1 } else if k <= 1 { n } else { k - 1 };
+    BOMBORA_IDX.store(k, Relaxed);
+    let hash = list[k - 1];
+    let Some(v) = bombora_vehicle(g) else { return format!("{} ({hash:#010x})", crate::lang::tr("no Bombora near you")) };
+    let done = if preset_objects(g).contains_key(&hash) { apply_vehicle_preset(g, v, hash) > 0 } else { install_item(g, v, hash) };
+    log!("bombora: preset {k}/{n} {hash:#x} on {v:#x}: {done}");
+    if done { bombora_label() } else { format!("{} {k}/{n} ({hash:#010x}): {}", crate::lang::tr("Bombora preset"), crate::lang::tr("not in this build")) }
+}
+
+/// Writes the items, slots and matching candidate presets of the Bombora in reach to `tekila-bombora.json` and keeps the item list for replicating.
+pub fn bombora_inspect(g: &Game) -> String {
+    let Some(v) = bombora_vehicle(g) else { return crate::lang::tr("no Bombora near you").into() };
+    let items = installed_items(g, v);
+    let slots = item_slots(g);
+    let rows: Vec<String> = items
+        .iter()
+        .map(|i| {
+            let slot = slots.get(i).copied();
+            let tag = slot.and_then(|s| BOMBORA_SLOTS.iter().find(|x| x.0 == s)).map_or("", |x| x.1);
+            format!("    {{\"item\": \"{i:#010x}\", \"slot\": {}, \"candidate_slot\": \"{tag}\"}}", slot.map_or("null".into(), |s| format!("\"{s:#010x}\"")))
+        })
+        .collect();
+    let matched: Vec<String> = BOMBORA_PRESETS
+        .iter()
+        .filter(|&&p| preset_items(g, p).is_some_and(|l| !l.is_empty() && l.iter().all(|i| items.contains(i))) || items.contains(&p))
+        .map(|p| format!("\"{p:#010x}\""))
+        .collect();
+    let json = format!(
+        "{{\n  \"model_hash64\": \"{BOMBORA:#018x}\",\n  \"items\": [\n{}\n  ],\n  \"presets_matched\": [{}],\n  \"attached_objects\": null,\n  \"note\": \"attached objects and script interactions are not readable with the known offsets\"\n}}\n",
+        rows.join(",\n"),
+        matched.join(", ")
+    );
+    let path = crate::log::beside("tekila-bombora.json").unwrap_or_else(|| "tekila-bombora.json".into());
+    let wrote = std::fs::write(&path, json).is_ok();
+    let n = items.len();
+    *REPLICA.lock().unwrap() = items;
+    format!("{} {n} / {} {} -> {}", crate::lang::tr("Bombora items"), crate::lang::tr("presets matched"), matched.len(), if wrote { path.display().to_string() } else { crate::lang::tr("could not write the file").into() })
+}
+
+/// Items of the saved kit file `bombora-kit-mergulho.json` (an export from the inspect action), beside the log.
+pub fn bombora_kit() -> Vec<u32> {
+    let text = crate::log::beside("bombora-kit-mergulho.json").and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    text.lines().filter_map(|l| l.split("\"item\": \"0x").nth(1)).filter_map(|r| u32::from_str_radix(r.split('"').next()?, 16).ok()).collect()
+}
+
+/// Items captured by the last inspect.
+pub fn bombora_replica() -> Vec<u32> {
+    REPLICA.lock().unwrap().clone()
 }
 
 pub fn delete_one(g: &Game, veh: u64) {

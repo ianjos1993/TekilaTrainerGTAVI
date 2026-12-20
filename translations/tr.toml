@@ -874,3 +874,25 @@ language = "Türkçe"
 "Switches to the wide neon mouse dashboard with vehicle and weapon icons" = "Araç ve silah simgeli geniş neon fare paneline geçer"
 
 "Loadout name (optional)" = "Set adı (isteğe bağlı)"
+
+"Tekila Trainer · Scroll the mouse wheel to navigate" = "Tekila Trainer · Gezinmek için fare tekerleğini kullanın"
+
+"Bombora items" = "Bombora parçaları"
+
+"Bombora preset" = "Bombora ön ayarı"
+
+"Inspect and export the Bombora" = "Bombora'yı incele ve dışa aktar"
+
+"Spawn a Bombora with the inspected setup" = "İncelenen ayarla bir Bombora çıkar"
+
+"could not write the file" = "dosya yazılamadı"
+
+"inspect a Bombora first" = "önce bir Bombora'yı incele"
+
+"no Bombora near you" = "yakında Bombora yok"
+
+"not in this build" = "bu sürümde yok"
+
+"presets matched" = "eşleşen ön ayarlar"
+
+"bombora-kit-mergulho.json not found" = "bombora-kit-mergulho.json bulunamadı"

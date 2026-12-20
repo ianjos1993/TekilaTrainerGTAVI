@@ -885,3 +885,25 @@ font = "Microsoft YaHei UI"
 "Switches to the wide neon mouse dashboard with vehicle and weapon icons" = "切换到带载具与武器图标的宽屏霓虹鼠标面板"
 
 "Loadout name (optional)" = "套装名称（可选）"
+
+"Tekila Trainer · Scroll the mouse wheel to navigate" = "Tekila Trainer · 滚动鼠标滚轮浏览"
+
+"Bombora items" = "Bombora 部件"
+
+"Bombora preset" = "Bombora 预设"
+
+"Inspect and export the Bombora" = "检查并导出 Bombora"
+
+"Spawn a Bombora with the inspected setup" = "按检查结果生成 Bombora"
+
+"could not write the file" = "无法写入文件"
+
+"inspect a Bombora first" = "请先检查一艘 Bombora"
+
+"no Bombora near you" = "附近没有 Bombora"
+
+"not in this build" = "此版本中不存在"
+
+"presets matched" = "匹配的预设"
+
+"bombora-kit-mergulho.json not found" = "未找到 bombora-kit-mergulho.json"

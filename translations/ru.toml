@@ -874,3 +874,25 @@ language = "Русский"
 "Switches to the wide neon mouse dashboard with vehicle and weapon icons" = "Переключает на широкую неоновую панель с мышью и иконками транспорта и оружия"
 
 "Loadout name (optional)" = "Название набора (необязательно)"
+
+"Tekila Trainer · Scroll the mouse wheel to navigate" = "Tekila Trainer · Для навигации прокручивайте колесо мыши"
+
+"Bombora items" = "Предметы Bombora"
+
+"Bombora preset" = "Пресет Bombora"
+
+"Inspect and export the Bombora" = "Осмотреть и экспортировать Bombora"
+
+"Spawn a Bombora with the inspected setup" = "Создать Bombora с осмотренной настройкой"
+
+"could not write the file" = "не удалось записать файл"
+
+"inspect a Bombora first" = "сначала осмотрите Bombora"
+
+"no Bombora near you" = "рядом нет Bombora"
+
+"not in this build" = "нет в этой версии"
+
+"presets matched" = "совпавшие пресеты"
+
+"bombora-kit-mergulho.json not found" = "bombora-kit-mergulho.json не найден"
