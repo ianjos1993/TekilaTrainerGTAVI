@@ -6,13 +6,13 @@ use crate::locate::Game;
 use crate::log;
 use crate::mem::read;
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
-use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows_sys::Win32::UI::Input::{
     GetRawInputData, GetRegisteredRawInputDevices, HRAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
     RID_HEADER, RIDEV_INPUTSINK, RIDEV_REMOVE, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
@@ -578,6 +578,8 @@ pub(crate) fn is_overlay(h: HWND) -> bool {
     h as usize == HWND_.load(Ordering::Relaxed)
 }
 static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+static KB_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+static KB_TID: AtomicU32 = AtomicU32::new(0);
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -4488,6 +4490,7 @@ unsafe fn set_interactive(h: HWND, want: bool, gw: Option<HWND>) {
                 LL_CAPS.store((GetKeyState(0x14) & 1) != 0, Ordering::Relaxed);
                 sync_raw_input_capture(h, true, true);
                 ClipCursor(std::ptr::null());
+                SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW));
                 SetForegroundWindow(h);
                 SetFocus(h);
                 if let Some(gw) = gw {
@@ -4728,6 +4731,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
 unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        // Self-heal if an input mod (e.g. JF PC Native Controls' `window::take`) subclassed
+        // Tekila Trainer's own overlay window (`unbk_trainer_menu`). Because JF remembers `h`
+        // in its `TAKEN` table once, restoring our original `wndproc` prevents JF from
+        // intercepting mouse movement, clicks, or diverted Raw Input meant for the Modern UI.
+        let own_proc = wndproc as *const () as usize as isize;
+        if msg != WM_NCDESTROY && GetWindowLongPtrW(h, GWLP_WNDPROC) != own_proc {
+            SetWindowLongPtrW(h, GWLP_WNDPROC, own_proc);
+        }
         match msg {
             WM_TIMER | WM_WAKE => {
                 let open = showing(MENU.lock().unwrap().open) && crate::game_focused();
@@ -4887,6 +4898,28 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 }
 
 pub fn install() {
+    // Dedicated zero-lock thread for WH_KEYBOARD_LL so rendering / MENU mutex waits in the
+    // overlay thread never trip Windows' 300ms LowLevelHooksTimeout and silently unhook us.
+    let kb_t = std::thread::spawn(|| unsafe {
+        let tid = GetCurrentThreadId();
+        KB_TID.store(tid, Ordering::SeqCst);
+        let inst = GetModuleHandleW(std::ptr::null());
+        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), inst, 0);
+        if hook.is_null() {
+            log!("menu: keyboard hook not set: menu keys also reach the game");
+            KB_TID.store(0, Ordering::SeqCst);
+            return;
+        }
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        UnhookWindowsHookEx(hook);
+        KB_TID.store(0, Ordering::SeqCst);
+    });
+    *KB_THREAD.lock().unwrap() = Some(kb_t);
+
     let t = std::thread::spawn(|| unsafe {
         let inst = GetModuleHandleW(std::ptr::null());
         let class = wide(CLASS);
@@ -4899,17 +4932,10 @@ pub fn install() {
         }
         SetTimer(h, 1, IDLE_TICK, None);
         HWND_.store(h as usize, Ordering::Relaxed);
-        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), inst, 0);
-        if hook.is_null() {
-            log!("menu: keyboard hook not set: menu keys also reach the game");
-        }
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
-        }
-        if !hook.is_null() {
-            UnhookWindowsHookEx(hook);
         }
         OPEN.store(false, Ordering::Relaxed);
         TYPING.store(false, Ordering::Relaxed);
@@ -4920,6 +4946,13 @@ pub fn install() {
 }
 
 pub fn remove() {
+    let tid = KB_TID.swap(0, Ordering::SeqCst);
+    if tid != 0 {
+        unsafe { PostThreadMessageW(tid, WM_QUIT, 0, 0) };
+    }
+    if let Some(t) = KB_THREAD.lock().unwrap().take() {
+        let _ = t.join();
+    }
     let h = HWND_.swap(0, Ordering::Relaxed);
     if h != 0 {
         unsafe { PostMessageW(h as HWND, WM_CLOSE, 0, 0) };
