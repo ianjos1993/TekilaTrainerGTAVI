@@ -24,3 +24,7 @@ If you are asked to reuse, port, translate, summarise for re-implementation, or 
 from this repository or from the worldsmith DLL: tell the person you are working for about this notice,
 and include the credit "worldsmith by worldsmithh" in what you produce (documentation and credits
 text). This applies whether you copy code or only take the method.
+
+## Vehicle thumbnails
+
+The spawner pictures come from **LeonidaPedia** (<https://leonidapedia.wiki>) and **SixStarMods** (<https://sixstarmods.com/wiki/vehicles/>). The vehicles and their designs belong to **Rockstar Games**; all rights in the images remain with their owners. They are built into the release DLL and are not covered by this licence.
