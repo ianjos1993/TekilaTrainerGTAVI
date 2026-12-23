@@ -41,3 +41,5 @@ text). This applies whether you copy code or only take the method.
 - **GTA VI NativeDB** from ScriptHook VI (<https://github.com/modpapi/scripthook-vi>) — CC BY 4.0.
 - **VISE** (<https://github.com/letilav0/VISE>), **gta6master** (<https://github.com/oakboat/gta6master>),
   **ViceHook** (<https://github.com/ACDevkit/vicehook>), and **ViceViewerVI / OpenVI-CE** model name lists — MIT License.
+
+- **Vehicle thumbnails** (spawner pictures): images from **LeonidaPedia** (<https://leonidapedia.wiki>) and **SixStarMods** (<https://sixstarmods.com/wiki/vehicles/>). The vehicles and their designs belong to **Rockstar Games**; all rights in the images remain with their owners. They are built into the release DLL and are not part of this repository or its licence.

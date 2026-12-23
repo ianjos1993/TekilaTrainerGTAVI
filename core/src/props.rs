@@ -31,6 +31,11 @@ pub fn data_text(name: &str) -> Option<String> {
     data_file(name).and_then(|p| std::fs::read_to_string(p).ok()).or_else(|| embedded(name).and_then(|v| String::from_utf8(v).ok()))
 }
 
+/// A data file as bytes: beside the DLL first, else the copy built into it.
+pub fn data_bytes(name: &str) -> Option<Vec<u8>> {
+    data_file(name).and_then(|p| std::fs::read(p).ok()).or_else(|| embedded(name))
+}
+
 /// Copy bundled catalogs into the settings folder once, without overwriting user files.
 pub fn materialize_embedded() {
     for name in ["vehicles.txt", "vehicle-names.txt", "ped-models.tsv", "weapons.txt", "locations.txt", "scenarios.txt", "bombora-kit-mergulho.json"] {
@@ -47,7 +52,7 @@ fn embedded(name: &str) -> Option<Vec<u8>> {
     macro_rules! files {
         ($($f:literal),*) => { match name { $($f => Some(include_bytes!(concat!(env!("WORLDSMITH_DATA"), "/", $f)).to_vec()),)* _ => None } };
     }
-    files!("vehicles.txt", "vehicle-names.txt", "ped-models.tsv", "weapons.txt", "locations.txt", "scenarios.txt", "bombora-kit-mergulho.json")
+    files!("vehicles.txt", "vehicle-names.txt", "ped-models.tsv", "weapons.txt", "locations.txt", "scenarios.txt", "bombora-kit-mergulho.json", "vehicle-thumbs.pack")
 }
 
 #[cfg(not(feature = "embed"))]

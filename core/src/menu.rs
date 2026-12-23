@@ -420,11 +420,11 @@ pub(crate) const TOGGLE: usize = 100;
 pub(crate) const SUB: usize = 900;
 const TOP: usize = 12;
 
-pub(crate) const SECTIONS: [(&str, &str, &[usize]); 33] = [
+pub(crate) const SECTIONS: [(&str, &str, &[usize]); 34] = [
     ("Player", "Invincible, damage proofs, stamina, focus, fast run, strength, no ragdoll, noclip, fly, heal, armor", &[29, 51, 26, SUB + 12, 28, TOGGLE + 3, TOGGLE + 16, TOGGLE + 1, TOGGLE + 32, 241, 240, TOGGLE + 38, TOGGLE + 23, TOGGLE + 39, 43]),
     ("Weapons", "Give all weapons, weapon kits, infinite ammo, no reload, bullets, weapons anywhere", &[49, 207, 229, 27, TOGGLE, TOGGLE + 24, 301, 302, SUB + 25, 208, 209, SUB + 13]),
     ("Vehicles", "My vehicles, tuning, looks, controls; spawn, bring, lock, remove", &[SUB + 14, 2, 202, 10, 3, 4, 11, SUB + 26, SUB + 15, SUB + 16, SUB + 17]),
-    ("Character & body", "Switch character, play as someone else, your clothes, body", &[76, 77, 259, 285, SUB + 18, SUB + 19, SUB + 32, SUB + 23, SUB + 28]),
+    ("Character & body", "Switch character, play as someone else, your clothes, body", &[76, 77, SUB + 18, SUB + 19, SUB + 32, SUB + 33, SUB + 23, SUB + 28]),
     ("People", "Spawn people and enemies, copy someone, saved people, bodyguards, nearby", &[SUB + 29, SUB + 30, SUB + 31]),
     ("World", "ESP, weather, time, slow motion, traffic and people, riot, anyone can die, spawn props", &[55, 56, 257, 254, 41, TOGGLE + 22, 31, TOGGLE + 15, TOGGLE + 14, SUB + 21, SUB + 22, TOGGLE + 40, TOGGLE + 41]),
     ("Police", "Wanted level, heat, suspect stars", &[23, 24, 87, 25, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26]),
@@ -439,7 +439,7 @@ pub(crate) const SECTIONS: [(&str, &str, &[usize]); 33] = [
     ("Vehicle tuning", "Max out, boost, jump, grip, brakes, power, nitrous", &[33, 37, 250, 246, 247, 248, 249, TOGGLE + 7]),
     ("Vehicle looks", "Clean or filthy, random looks, paint, finish, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12, 307, 308, 309]),
     ("Controls", "Engine, lights, doors, indicators, locks, speedometer", &[67, 68, 232, 233, 69, 235, 236, 70, 40, 251, 252, SUB + 27]),
-    ("Playable characters", "Play as Vicki, Mandy, or back to yourself", &[81, 82, 78]),
+    ("Play as someone else", "Play as Vicki, Mandy, or back to yourself", &[81, 82, 78]),
     ("Your character", "Customize who you play: take off or put back your clothes, copy the nearest person's look, body", &[60, 90, 258, 305, SUB + 20]),
     ("Body", "Chest and butt jiggle, muscle, weight, body type, training, apply", &[83, 84, 95, 94, 96, 226, 227, 228, 97]),
     ("Traffic", "Remove people, remove traffic, aggressive, kill near, clear area", &[TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 73, 75]),
@@ -453,7 +453,8 @@ pub(crate) const SECTIONS: [(&str, &str, &[usize]); 33] = [
     ("Spawn people", "Quick pick, any person, count, copy the nearest, saved people, enemies", &[64, 45, 46, 44, 88, 89, 63]),
     ("Bodyguards", "Hire bodyguards or guards, dismiss them, their clothes", &[47, 66, 48, 61]),
     ("Nearby NPCs", "Nearby people, scan, command one, scenario animations", &[54, 210, 211, 212, 213, 214]),
-    ("Nearby characters", "Customize people around you: the nearest one's outfit and pieces, everyone's clothes within 30 m", &[57, 58, 59, 230, 231]),
+    ("Dress people nearby", "Customize people around you: the nearest one's outfit and pieces, everyone's clothes within 30 m", &[57, 58, 59, 230, 231]),
+    ("Restore look", "Save your current look, then bring it back if you turn invisible or glitched", &[259, 285]),
 ];
 
 fn parent(k: usize) -> Option<usize> {
@@ -864,7 +865,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
             ),
             257 => if crate::lang::code().starts_with("pt") { "Revelar mapa inteiro (2 cliques)".into() } else { "Reveal entire map (2 clicks)".into() },
             258 => if crate::lang::code().starts_with("pt") { "Wear Their Look (copiar NPC próximo)".into() } else { "Wear Their Look (nearest NPC)".into() },
-            259 => if crate::lang::code().starts_with("pt") { "Salvar ponto Failsafe do personagem".into() } else { "Save character Failsafe point".into() },
+            259 => if crate::lang::code().starts_with("pt") { "Salvar meu visual atual (ponto de restauração)".into() } else { "Save my current look (restore point)".into() },
             260..=283 => {
                 let idx = i - 260;
                 let (is_tog, pt_n, en_n, _, _) = crate::sandbox::TOYS[idx];
@@ -875,7 +876,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
                     nm.into()
                 }
             }
-            285 => if crate::lang::code().starts_with("pt") { "Restaurar personagem (Failsafe)".into() } else { "Restore character (Failsafe)".into() },
+            285 => if crate::lang::code().starts_with("pt") { "Restaurar visual salvo (se bugar)".into() } else { "Restore saved look (if glitched)".into() },
             286 => if crate::lang::code().starts_with("pt") { "Tocar animação aleatória".into() } else { "Play random animation".into() },
             287 => if crate::lang::code().starts_with("pt") { "Parar animação".into() } else { "Stop animation".into() },
             288 => if crate::lang::code().starts_with("pt") { "Animal: pular".into() } else { "Animal: jump".into() },
@@ -2307,9 +2308,9 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             61 => "All clothes off the bodyguards (also new ones), or back on",
             48 => "Sends the bodyguards away",
             49 => "A full set of guns, ammo full",
-            50 => "Jason & Lucia: pick a status, held until Natural",
-            65 => "Jason's Criminal Profile (whoever you play): pick one, held until Natural",
-            79 => "Lucia's Criminal Profile (whoever you play): pick one, held until Natural",
+            50 => "Jason & Lucia: pick a status once, the game continues from there",
+            65 => "Jason's Criminal Profile (whoever you play): pick one once, the game continues from there",
+            79 => "Lucia's Criminal Profile (whoever you play): pick one once, the game continues from there",
             51 => "Puts a vest on if you have none and fills it",
             52 => "How the law knows you (suspect stars): Left / Right",
             31 => "Hour of the day, 00:00 to 23:00: Left / Right",

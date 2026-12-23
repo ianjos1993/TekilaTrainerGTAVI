@@ -24,6 +24,7 @@ Desfazer teleporte e mostrar o pico de velocidade foram inspirados pelo Kerosene
 
 - worldsmith by worldsmithh: https://github.com/worldsmithh/WorldSmithTrainerVI
 - Kerosene: https://github.com/ACDevkit/Kerosene
+- Miniaturas de veículos no spawner: imagens da [LeonidaPedia](https://leonidapedia.wiki) e da [SixStarMods](https://sixstarmods.com/wiki/vehicles/). Os veículos pertencem à Rockstar Games; os direitos das imagens continuam com seus titulares. Elas ficam embutidas na DLL da release, não neste repositório.
 
 ## Recursos adicionais
 

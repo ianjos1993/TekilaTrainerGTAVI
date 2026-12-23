@@ -12,6 +12,8 @@
 *.rpf
 # game data lists (names, vehicles, ...): never in this repo, given to tools/package.py --data
 *.tsv
+# vehicle thumbnails pack (pictures belong to their owners; built into the release DLL only)
+*.pack
 /research/
 
 .projectmem/events.jsonl

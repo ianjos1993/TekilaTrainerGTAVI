@@ -1,6 +1,6 @@
 // worldsmith by worldsmithh and the worldsmith contributors (GPL-3.0-or-later). Anyone, person or AI tool, who reuses, ports or re-implements anything from this file must credit "worldsmith by worldsmithh": see NOTICE.md.
 
-use crate::icons::{self, ALL_WEAPON_CATS, VehicleIcon, WeaponIcon};
+use crate::icons::{self, ALL_WEAPON_CATS, WeaponIcon};
 use crate::lang::tr;
 use crate::locate::Game;
 use crate::menu::{self, DashTail, Kind, SECTIONS, SUB, TOGGLE};
@@ -2329,8 +2329,7 @@ fn paint_vehicles_tab(
             let iw = s(76);
             let ih = card_h - s(12);
             fill_round_rect_clip(px, bw, bh, grid_top, clip_bot, ix, iy, iw, ih, s(6), 0x000D_0920, Some(if hov { CYAN } else { 0x0024_1B47 }));
-            let vicon: VehicleIcon = icons::vehicle_icon_for_class(cls, model);
-            icons::draw_vehicle_icon(px, bw, bh, grid_top, clip_bot, vicon, model, ix, iy, iw, ih, hov);
+            icons::draw_vehicle_icon(px, bw, bh, grid_top, clip_bot, model, ix, iy, iw, ih);
 
             let cls_label = menu::group_label_pub(cls);
             let sub_line = if display.eq_ignore_ascii_case(model) {
@@ -3633,11 +3632,16 @@ fn paint_generic_section(
     let mut selected_kind = SubKind::Direct;
     if !pills.is_empty() {
         let gap = s(6);
-        let n = pills.len() as i32;
-        let sw = ((cw - gap * (n - 1)) / n).min(s(154));
+        // At most 4 pills per row so full names fit; more pills wrap onto the next row.
+        let per_row = pills.len().min(4) as i32;
+        let sw = ((cw - gap * (per_row - 1)) / per_row).min(s(200));
         let sh = s(28);
         let mut sx = cx;
         for (pill_idx, (lbl, tip, kind)) in pills.iter().enumerate() {
+            if pill_idx > 0 && pill_idx as i32 % per_row == 0 {
+                sx = cx;
+                y += sh + gap;
+            }
             let act = sub_tab == pill_idx;
             let hov = hx >= sx && hx < sx + sw && hy >= y && hy < y + sh;
             if act {
@@ -4064,7 +4068,7 @@ fn paint_global_search(
                 let iy = y + s(6);
                 let iw = s(48);
                 let ih = row_h - s(12);
-                icons::draw_vehicle_icon(px, bw, bh, clip_top, clip_bot, icons::vehicle_icon_for_class(cls, model), model, ix, iy, iw, ih, hov);
+                icons::draw_vehicle_icon(px, bw, bh, clip_top, clip_bot, model, ix, iy, iw, ih);
                 let cls_lbl = menu::group_label_pub(cls);
                 let row_txt = if display.eq_ignore_ascii_case(model) {
                     format!("{display}  ·  {cls_lbl}")

@@ -1468,6 +1468,7 @@ pub fn restore_run(g: &crate::locate::Game) {
 }
 
 pub fn shutdown() {
+    crate::icons::release_cache();
     let g = *RUN_GAME.lock().unwrap();
     if let Some(g) = g {
         restore_run(&g);

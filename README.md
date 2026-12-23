@@ -283,6 +283,7 @@ stops that one thing, never the game.
 
 - [openrage](https://github.com/ragetools/openrage) (MIT): archive and script tools used for research.
 - The reverse-engineering community index and the native databases it lists.
+- Vehicle thumbnails in the spawner: pictures from [LeonidaPedia](https://leonidapedia.wiki) and [SixStarMods](https://sixstarmods.com/wiki/vehicles/); the vehicles belong to Rockstar Games and all rights in the pictures stay with their owners. They are built into the release DLL, not into this repository.
 - Fonts in the images: [Lilita One](https://fonts.google.com/specimen/Lilita+One) and [Fredoka](https://fonts.google.com/specimen/Fredoka), SIL Open Font License.
 
 ## License

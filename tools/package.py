@@ -15,7 +15,7 @@ import argparse, datetime, os, pathlib, shutil, subprocess, sys, zipfile
 
 ws = pathlib.Path(__file__).resolve().parents[1]
 LISTS = ['names.txt', 'names2.txt', 'vehicles.txt', 'props.txt', 'vehicle-names.txt', 'property-names.tsv',
-         'liveries.tsv', 'unique-variants.tsv', 'vehicle-presets.tsv', 'ped-models.tsv', 'weapon-models.txt']
+         'liveries.tsv', 'unique-variants.tsv', 'vehicle-presets.tsv', 'ped-models.tsv', 'weapon-models.txt', 'vehicle-thumbs.pack']
 ap = argparse.ArgumentParser(description='Build the worldsmith release.')
 ap.add_argument('--data', type=pathlib.Path, required=True, help='folder holding the data lists (never in this repo)')
 ap.add_argument('out', nargs='?', type=pathlib.Path, default=ws.parent / 'dist')

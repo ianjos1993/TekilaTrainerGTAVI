@@ -75,11 +75,9 @@ fn release_bond() {
 
 pub fn pick_bond(k: usize) -> String {
     crate::scriptthread::call(move || {
-        let was = BOND.swap(k, Ordering::Relaxed);
-        if k != 0 && was == 0 {
-            let v = native(GET_RELATIONSHIP_VALUE, &[]).map(|r| f32::from_bits(r[0] as u32));
-            *BOND_ORIG.lock().unwrap() = v;
-        }
+        // A pick is a one-shot adjustment: set the value, hand control back to the game.
+        // `Natural` only releases a hold saved by an older version.
+        let was = BOND.swap(0, Ordering::Relaxed);
         if k == 0 {
             if was != 0 {
                 if let Some(v) = BOND_ORIG.lock().unwrap().take() {
@@ -92,7 +90,8 @@ pub fn pick_bond(k: usize) -> String {
             return format!("{} ({})", tr("relationship: the game decides"), tr(bond_label()));
         }
         force_bond(k - 1);
-        format!("{} {} ({} {})", tr("relationship held at"), tr(STATES[k - 1]), tr("reads"), tr(bond_label()))
+        release_bond();
+        format!("{} {} ({} {})", tr("relationship set to"), tr(STATES[k - 1]), tr("reads"), tr(bond_label()))
     })
     .unwrap_or_else(|| tr("script thread not ready").into())
 }
@@ -182,10 +181,10 @@ pub fn pick_temper_for(c: usize, k: usize) -> String {
             }
             return format!("{who}: {} ({})", tr("the game decides"), tr(temper_label(c)));
         }
-        ORIG.lock().unwrap()[c].get_or_insert_with(|| (value(ch), condition(ch)));
-        TEMPER[c].store(k, Ordering::Relaxed);
+        TEMPER[c].store(0, Ordering::Relaxed);
+        ORIG.lock().unwrap()[c] = None;
         let lv = force_temper(c, k - 1);
-        format!("{who}: {}", tr("{profile} held (level {level}, value {value})").replace("{profile}", tr(TEMPERS[k - 1])).replace("{level}", &lv.to_string()).replace("{value}", &format!("{:.0}", value(ch))))
+        format!("{who}: {}", tr("{profile} set (level {level}, value {value})").replace("{profile}", tr(TEMPERS[k - 1])).replace("{level}", &lv.to_string()).replace("{value}", &format!("{:.0}", value(ch))))
     })
     .unwrap_or_else(|| tr("script thread not ready").into())
 }
