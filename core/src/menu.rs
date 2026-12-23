@@ -1509,8 +1509,25 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         31 => at1(TIME.load(Ordering::Relaxed), HOURS),
         12 => at1(DIRT.load(Ordering::Relaxed), DIRTS.len()),
         64 => at1(QUICK.load(Ordering::Relaxed), QUICK_PICKS.len()),
+        50 | 65 | 79 => at1(DASH_PICK[dash_pick_slot(i)].load(Ordering::Relaxed), 4),
         _ => None,
     }
+}
+
+/// Modern panel: last status picked per row (0 = none yet) for relationship, Jason and Lucia profiles.
+static DASH_PICK: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+
+fn dash_pick_slot(id: usize) -> usize {
+    match id { 50 => 0, 65 => 1, _ => 2 }
+}
+
+/// `+`/`-` on those rows cycles the four statuses and applies each one once, like the list in the compact menu.
+fn dash_pick_step(id: usize, forward: bool) -> String {
+    let slot = &DASH_PICK[dash_pick_slot(id)];
+    let cur = slot.load(Ordering::Relaxed);
+    let k = if forward { cur % 4 + 1 } else if cur <= 1 { 4 } else { cur - 1 };
+    slot.store(k, Ordering::Relaxed);
+    if id == 50 { crate::character::pick_bond(k) } else { crate::character::pick_temper_for(usize::from(id == 79), k) }
 }
 
 fn slide_back(g: &Game, i: usize) -> String {
@@ -5042,7 +5059,10 @@ pub(crate) fn close_from_dash() {
 pub(crate) fn action_info_for_dash(id: usize) -> (String, String, Option<(Option<usize>, usize)>) {
     let m = MENU.lock().unwrap();
     let r = Row::Action(id);
-    let label = row_label(&m, &r);
+    let mut label = row_label(&m, &r);
+    if matches!(id, 50 | 65 | 79) {
+        label = label.trim_end_matches(|c: char| c == '\u{25b8}' || c == ' ').to_string();
+    }
     let desc = help(&m, &r).to_string();
     // People (105) and Traffic (106) store levels descending [100%, 50%, 25%, 0%];
     // flip the bar index in the Modern UI so 100% fills the bar and 0% empties it.
@@ -5083,6 +5103,9 @@ pub(crate) fn run_action_from_dash(g: &Game, id: usize) -> String {
 pub(crate) fn slide_from_dash(g: &Game, id: usize, forward: bool) -> String {
     // People (105) and Traffic (106) store LEVELS = [100%, 50%, 25%, 0%], so
     // '+' should increase density (prev_level) and '-' should decrease it (cycle_level).
+    if matches!(id, 50 | 65 | 79) {
+        return dash_pick_step(id, forward);
+    }
     let fwd = if matches!(id, 105 | 106) { !forward } else { forward };
     if fwd {
         run_action(g, id)
@@ -5098,7 +5121,7 @@ pub(crate) fn search_action_ids(q: &str) -> Vec<usize> {
     for idx in hits {
         if let Some(f) = m.index.get(idx)
             && let Row::Action(id) = f.row
-            && !matches!(id, 0..=2 | 7 | 20 | 21 | 34 | 45 | 50 | 65 | 79 | 89 | 200..=202 | 204 | 207..=209 | 211 | 212 | 223..=225)
+            && !matches!(id, 0..=2 | 7 | 20 | 21 | 34 | 45 | 89 | 200..=202 | 204 | 207..=209 | 211 | 212 | 223..=225)
             && !out.contains(&id)
         {
             out.push(id);
@@ -5191,7 +5214,7 @@ mod tests {
         let found: Vec<usize> = (0..320).filter(|&id| slider(id).is_some()).collect();
         assert_eq!(
             found,
-            vec![12, 31, 41, 42, 43, 46, 52, 55, 56, 64, 66, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228, 237, 238, 240, 241, 243, 246, 247, 248, 249, 254, 298, 299, 307],
+            vec![12, 31, 41, 42, 43, 46, 50, 52, 55, 56, 64, 65, 66, 79, 83, 84, 94, 95, 96, 98, 99, 105, 106, 143, 226, 227, 228, 237, 238, 240, 241, 243, 246, 247, 248, 249, 254, 298, 299, 307],
             "update this test whenever adding/removing a slider so both + and - are verified"
         );
         // Verify pure-state sliders work in both directions via slide_back and forward actions.

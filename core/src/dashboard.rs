@@ -926,7 +926,7 @@ const SIDEBAR_SYSTEM: [usize; 3] = [10, TAB_SPEEDO, 11];
 /// Rows the compact menu opens as a list or a text box: this panel has no list or box for them,
 /// so they stay out of its sub-tabs (People and Jason & Lucia moved them into sub-sections).
 fn dash_hidden(id: usize) -> bool {
-    matches!(id, 45 | 50 | 65 | 79 | 89 | 211 | 212)
+    matches!(id, 45 | 89 | 211 | 212)
 }
 
 fn collect_section_items(sec_idx: usize) -> Vec<usize> {
