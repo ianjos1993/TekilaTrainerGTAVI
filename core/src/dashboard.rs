@@ -1604,7 +1604,7 @@ pub fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                 DEFAULT_CHARSET as u32,
                 0,
                 0,
-                CLEARTYPE_QUALITY as u32,
+                crate::lang::font_quality(),
                 0,
                 wide(crate::lang::font("Segoe UI")).as_ptr(),
             )

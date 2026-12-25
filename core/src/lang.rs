@@ -40,7 +40,17 @@ pub fn active() -> bool {
 }
 
 pub fn font(default: &'static str) -> &'static str {
-    cur().map(|l| l.font).filter(|f| !f.is_empty()).unwrap_or(default)
+    let chosen = cur().map(|l| l.font).filter(|f| !f.is_empty()).unwrap_or(default);
+    if crate::is_wine() && chosen == "Segoe UI Black" {
+        "Segoe UI"
+    } else {
+        chosen
+    }
+}
+
+pub fn font_quality() -> u32 {
+    use windows_sys::Win32::Graphics::Gdi::{ANTIALIASED_QUALITY, CLEARTYPE_QUALITY};
+    if crate::is_wine() { ANTIALIASED_QUALITY as u32 } else { CLEARTYPE_QUALITY as u32 }
 }
 
 pub fn name() -> &'static str {

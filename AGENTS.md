@@ -61,3 +61,20 @@ whether you copy code or only take the method.
 
 `cargo test --release --locked` and `cargo build --release --locked` must pass (Windows, the
 toolchain in the repository). Credit people whose idea or work you build on.
+
+## 7. Input isolation contract (do not weaken)
+
+Keyboard and mouse must never leak into the game or into input mods while the menu is open:
+
+- Keep both `WH_KEYBOARD_LL` and `WH_MOUSE_LL` on the dedicated lock-free input thread (`KB_THREAD`
+  in `core/src/menu.rs`). Never take `MENU` or rendering locks inside low-level hooks.
+- Never swallow `WM_MOUSEMOVE` in `WH_MOUSE_LL` (keeps the OS cursor responsive), and only swallow
+  clicks/wheel when the cursor is over our own process (`point_in_our_process`). Always swallow
+  matching `KEYUP`/`BUTTONUP` for eaten presses via `EATEN_KEYS` / `EATEN_MOUSE_BTNS`.
+- When a raw-input message sink (`NativeInputRawMouse`, `VodkaRawMouseInput`, etc.) has a custom
+  WndProc and is subclassed by `raw_sink_wndproc`, keep its `RegisterRawInputDevices` registration
+  intact so input mods do not detect a stolen device and fall back to pumping the game window.
+- Never call `GetRawInputData` inside `game_wndproc` or `raw_sink_wndproc` when dropping `WM_INPUT`.
+- Keep `padmenu::frame()` disabling movement, vehicle, camera, attack, wheel and pause actions
+  whenever the Modern UI or Compact Menu is open (not only while typing in a search box).
+- Keep the regression tests in `core/src/menu.rs` and `core/src/padmenu.rs` passing.

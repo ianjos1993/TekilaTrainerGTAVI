@@ -199,11 +199,13 @@ const MODERN_MOUSE_BLOCKED: &[&str] = &[
     "INPUT_FRONTEND_PAUSE", "INPUT_FRONTEND_PAUSE_ALTERNATE",
 ];
 
-/// Movement and action inputs additionally disabled while typing in a Modern UI search box.
+/// Movement and action inputs disabled every game frame whenever the Modern UI or Compact Menu
+/// is open so keyboard / synthesized controls from input mods never drive or trigger game actions.
 const MODERN_TYPING_BLOCKED: &[&str] = &[
     "INPUT_FRONTEND_CANCEL", "INPUT_FRONTEND_ACCEPT", "INPUT_FRONTEND_PAUSE",
     "INPUT_FRONTEND_PAUSE_ALTERNATE", "INPUT_FRONTEND_DELETE", "INPUT_PHONE_CANCEL",
     "INPUT_FRONTEND_UP", "INPUT_FRONTEND_DOWN", "INPUT_FRONTEND_LEFT", "INPUT_FRONTEND_RIGHT",
+    "INPUT_FRONTEND_RDOWN", "INPUT_FRONTEND_RRIGHT", "INPUT_FRONTEND_RLEFT", "INPUT_FRONTEND_RUP",
     "INPUT_MAP", "INPUT_INTERACTION_MENU", "INPUT_VEH_RADIO_WHEEL", "INPUT_SELECT_WEAPON",
     "INPUT_MOVE_LR", "INPUT_MOVE_UD",
     "INPUT_MOVE_UP_ONLY", "INPUT_MOVE_DOWN_ONLY", "INPUT_MOVE_LEFT_ONLY", "INPUT_MOVE_RIGHT_ONLY",
@@ -213,7 +215,15 @@ const MODERN_TYPING_BLOCKED: &[&str] = &[
     "INPUT_SPECIAL_ABILITY", "INPUT_SPECIAL_ABILITY_SECONDARY",
     "INPUT_CHARACTER_WHEEL",
     "INPUT_VEH_ACCELERATE", "INPUT_VEH_BRAKE", "INPUT_VEH_MOVE_LR", "INPUT_VEH_MOVE_UD",
+    "INPUT_VEH_MOVE_LEFT_ONLY", "INPUT_VEH_MOVE_RIGHT_ONLY",
+    "INPUT_VEH_MOVE_UP_ONLY", "INPUT_VEH_MOVE_DOWN_ONLY",
+    "INPUT_VEH_FLY_THROTTLE_UP", "INPUT_VEH_FLY_THROTTLE_DOWN",
+    "INPUT_VEH_FLY_YAW_LEFT", "INPUT_VEH_FLY_YAW_RIGHT",
+    "INPUT_VEH_FLY_ROLL_LR", "INPUT_VEH_FLY_PITCH_UD",
+    "INPUT_VEH_SUB_TURN_LR", "INPUT_VEH_SUB_PITCH_UD",
+    "INPUT_VEH_SUB_ASCEND", "INPUT_VEH_SUB_DESCEND",
     "INPUT_VEH_EXIT", "INPUT_VEH_HANDBRAKE", "INPUT_VEH_HORN", "INPUT_VEH_HEADLIGHT",
+    "INPUT_VEH_ROOF",
 ];
 
 fn hash_list(names: &[&str]) -> Vec<u64> {
@@ -226,18 +236,20 @@ pub fn frame() {
             crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[0, u64::from(crate::garage::joaat(name)), 1]);
         }
     }
-    if crate::menu::block_game_input() {
+    let block_modern = crate::menu::block_game_input();
+    let menu_open = crate::menu::is_open();
+    if block_modern {
         static MOUSE_HASHES: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
         for &h in MOUSE_HASHES.get_or_init(|| hash_list(MODERN_MOUSE_BLOCKED)) {
             crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[0, h, 1]);
             crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[2, h, 1]);
         }
-        if crate::dashboard::is_typing() {
-            static TYPING_HASHES: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
-            for &h in TYPING_HASHES.get_or_init(|| hash_list(MODERN_TYPING_BLOCKED)) {
-                crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[0, h, 1]);
-                crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[2, h, 1]);
-            }
+    }
+    if block_modern || menu_open {
+        static ACTION_HASHES: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+        for &h in ACTION_HASHES.get_or_init(|| hash_list(MODERN_TYPING_BLOCKED)) {
+            crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[0, h, 1]);
+            crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[2, h, 1]);
         }
     }
 }
@@ -324,6 +336,16 @@ mod tests {
             assert!(c.len() as u64 <= super::STUB);
             assert_eq!(&c[..2], &[0x48, 0xa1]);
             assert_eq!(&c[c.len() - 14..c.len() - 8], &[0xff, 0x25, 0, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn action_block_lists_cover_core_movement_and_vehicle_inputs() {
+        for required in ["INPUT_LOOK_LR", "INPUT_ATTACK", "INPUT_AIM", "INPUT_NEXT_WEAPON", "INPUT_FRONTEND_PAUSE"] {
+            assert!(super::MODERN_MOUSE_BLOCKED.contains(&required), "missing {required} from MODERN_MOUSE_BLOCKED");
+        }
+        for required in ["INPUT_MOVE_LR", "INPUT_MOVE_UD", "INPUT_JUMP", "INPUT_ENTER", "INPUT_VEH_ACCELERATE", "INPUT_VEH_BRAKE", "INPUT_VEH_EXIT", "INPUT_MAP"] {
+            assert!(super::MODERN_TYPING_BLOCKED.contains(&required), "missing {required} from MODERN_TYPING_BLOCKED");
         }
     }
 }

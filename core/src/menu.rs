@@ -14,8 +14,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows_sys::Win32::UI::Input::{
-    GetRawInputData, GetRegisteredRawInputDevices, HRAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
-    RID_HEADER, RIDEV_INPUTSINK, RIDEV_REMOVE, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
+    GetRegisteredRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK, RIDEV_REMOVE,
     RegisterRawInputDevices,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -73,8 +72,109 @@ static LL_SHIFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 static LL_CTRL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LL_CAPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static EATEN_KEYS: [std::sync::atomic::AtomicBool; 256] = [const { std::sync::atomic::AtomicBool::new(false) }; 256];
+static EATEN_MOUSE_BTNS: AtomicU32 = AtomicU32::new(0);
 
 const WM_TEKILA_LL_KEY: u32 = WM_APP + 0x55;
+const WM_TEKILA_LL_MOUSE: u32 = WM_APP + 0x56;
+
+const MOUSE_BIT_L: u32 = 1 << 0;
+const MOUSE_BIT_R: u32 = 1 << 1;
+const MOUSE_BIT_M: u32 = 1 << 2;
+const MOUSE_BIT_X: u32 = 1 << 3;
+
+fn mouse_btn_bit(msg: u32) -> u32 {
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONUP => MOUSE_BIT_L,
+        WM_RBUTTONDOWN | WM_RBUTTONUP => MOUSE_BIT_R,
+        WM_MBUTTONDOWN | WM_MBUTTONUP => MOUSE_BIT_M,
+        WM_XBUTTONDOWN | WM_XBUTTONUP => MOUSE_BIT_X,
+        _ => 0,
+    }
+}
+
+fn pack_screen_pt(x: i32, y: i32) -> LPARAM {
+    ((x as u32 as usize) | ((y as u32 as usize) << 32)) as LPARAM
+}
+
+fn unpack_screen_pt(lp: LPARAM) -> (i32, i32) {
+    let raw = lp as usize;
+    ((raw & 0xFFFF_FFFF) as u32 as i32, ((raw >> 32) & 0xFFFF_FFFF) as u32 as i32)
+}
+
+unsafe fn point_in_our_process(pt: POINT) -> bool {
+    unsafe {
+        let w = WindowFromPoint(pt);
+        if w.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(w, &mut pid);
+        pid == GetCurrentProcessId()
+    }
+}
+
+unsafe extern "system" fn mouse_ll(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match std::panic::catch_unwind(|| unsafe { mouse_ll_inner(code, wp, lp) }) {
+        Ok(r) => r,
+        Err(_) => unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) },
+    }
+}
+
+/// Lock-free low-level mouse hook: swallows mouse clicks and wheel scrolls while the Modern UI is
+/// open (over our process) so input mods polling `GetAsyncKeyState(VK_LBUTTON/VK_RBUTTON)` or
+/// `WH_GETMESSAGE` never fire/aim/accelerate in the game, and forwards events directly to our
+/// overlay window. Never swallows `WM_MOUSEMOVE` so the hardware cursor stays responsive.
+unsafe fn mouse_ll_inner(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        let msg = wp as u32;
+        let ms = unsafe { &*(lp as *const MSLLHOOKSTRUCT) };
+        let h = HWND_.load(Ordering::Relaxed);
+
+        if msg == WM_MOUSEMOVE {
+            // While dragging a slider or panel whose LBUTTON press we swallowed, keep feeding
+            // screen coordinates to our overlay even if the cursor briefly moves outside it.
+            if (EATEN_MOUSE_BTNS.load(Ordering::Relaxed) & MOUSE_BIT_L) != 0 && h != 0 {
+                unsafe {
+                    PostMessageW(h as HWND, WM_TEKILA_LL_MOUSE, msg as WPARAM, pack_screen_pt(ms.pt.x, ms.pt.y));
+                }
+            }
+            return unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) };
+        }
+
+        let is_up = matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP);
+        if is_up {
+            let bit = mouse_btn_bit(msg);
+            if (EATEN_MOUSE_BTNS.fetch_and(!bit, Ordering::Relaxed) & bit) != 0 {
+                if msg == WM_LBUTTONUP && h != 0 {
+                    unsafe {
+                        PostMessageW(h as HWND, WM_TEKILA_LL_MOUSE, msg as WPARAM, pack_screen_pt(ms.pt.x, ms.pt.y));
+                    }
+                }
+                return 1;
+            }
+        }
+
+        let is_down_or_wheel = matches!(
+            msg,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
+        );
+        if is_down_or_wheel && block_game_input() && crate::game_focused() && unsafe { point_in_our_process(ms.pt) } {
+            let bit = mouse_btn_bit(msg);
+            if bit != 0 {
+                EATEN_MOUSE_BTNS.fetch_or(bit, Ordering::Relaxed);
+            }
+            if h != 0 && matches!(msg, WM_LBUTTONDOWN | WM_MOUSEWHEEL) {
+                let delta = if msg == WM_MOUSEWHEEL { ((ms.mouseData >> 16) as u16) as usize } else { 0 };
+                let packed_wp = (msg as usize) | (delta << 16);
+                unsafe {
+                    PostMessageW(h as HWND, WM_TEKILA_LL_MOUSE, packed_wp, pack_screen_pt(ms.pt.x, ms.pt.y));
+                }
+            }
+            return 1;
+        }
+    }
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
+}
 
 fn should_passthrough_ll_key(vk: u16, alt: bool) -> bool {
     if alt {
@@ -2914,7 +3014,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         }
 
         let bgr = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
-        let font = |size: i32, weight: i32, italic: bool, face: &'static str| { let face = if face == "Segoe UI" { crate::lang::font(face) } else { face }; CreateFontW(-s(size), 0, 0, 0, weight, italic as u32, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(face).as_ptr()) };
+        let font = |size: i32, weight: i32, italic: bool, face: &'static str| { let face = crate::lang::font(face); CreateFontW(-s(size), 0, 0, 0, weight, italic as u32, 0, 0, DEFAULT_CHARSET as u32, 0, 0, crate::lang::font_quality(), 0, wide(face).as_ptr()) };
         let f_title = font(40, 800, false, "Segoe UI Black");
         let f_bar = font(14, 700, false, "Segoe UI");
         let f_row = font(18, 400, false, "Segoe UI");
@@ -3081,7 +3181,7 @@ fn paint_prompt(client_h: i32, text: &str, keys: bool) -> Option<(i32, i32, Vec<
             DeleteObject(pen);
         }
         SetBkMode(dc, TRANSPARENT as i32);
-        let font = |size: i32, weight: i32| CreateFontW(-s(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(crate::lang::font("Segoe UI")).as_ptr());
+        let font = |size: i32, weight: i32| CreateFontW(-s(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, crate::lang::font_quality(), 0, wide(crate::lang::font("Segoe UI")).as_ptr());
         let (fk, ft) = (font(16, 800), font(18, 600));
         let draw_text = |t: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
             let t = wide(t);
@@ -4034,21 +4134,10 @@ unsafe extern "system" fn game_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
         unsafe {
             match msg {
                 WM_INPUT => {
-                    let mut hdr: RAWINPUTHEADER = std::mem::zeroed();
-                    let mut sz = std::mem::size_of::<RAWINPUTHEADER>() as u32;
-                    let ok = GetRawInputData(
-                        lp as HRAWINPUT,
-                        RID_HEADER,
-                        &mut hdr as *mut _ as *mut _,
-                        &mut sz,
-                        std::mem::size_of::<RAWINPUTHEADER>() as u32,
-                    );
-                    if ok != u32::MAX
-                        && (hdr.dwType == RIM_TYPEMOUSE || hdr.dwType == RIM_TYPEKEYBOARD)
-                    {
-                        DefWindowProcW(hwnd, msg, wp, lp);
-                        return 0;
-                    }
+                    // Drop WM_INPUT directly without calling GetRawInputData so external input
+                    // mods hooking GetRawInputData/NtUserGetRawInputData never observe mouse deltas.
+                    DefWindowProcW(hwnd, msg, wp, lp);
+                    return 0;
                 }
                 WM_MOUSEMOVE
                 | WM_LBUTTONDOWN
@@ -4208,21 +4297,10 @@ unsafe extern "system" fn raw_sink_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp:
         unsafe {
             match msg {
                 WM_INPUT => {
-                    let mut hdr: RAWINPUTHEADER = std::mem::zeroed();
-                    let mut sz = std::mem::size_of::<RAWINPUTHEADER>() as u32;
-                    let ok = GetRawInputData(
-                        lp as HRAWINPUT,
-                        RID_HEADER,
-                        &mut hdr as *mut _ as *mut _,
-                        &mut sz,
-                        std::mem::size_of::<RAWINPUTHEADER>() as u32,
-                    );
-                    if ok != u32::MAX
-                        && (hdr.dwType == RIM_TYPEMOUSE || hdr.dwType == RIM_TYPEKEYBOARD)
-                    {
-                        DefWindowProcW(hwnd, msg, wp, lp);
-                        return 0;
-                    }
+                    // Drop WM_INPUT directly without calling GetRawInputData so external input
+                    // mods hooking GetRawInputData/NtUserGetRawInputData never observe mouse deltas.
+                    DefWindowProcW(hwnd, msg, wp, lp);
+                    return 0;
                 }
                 WM_MOUSEMOVE
                 | WM_LBUTTONDOWN
@@ -4385,6 +4463,14 @@ fn remove_raw_sinks() {
     }
 }
 
+fn is_raw_sink_subclassed(target: HWND) -> bool {
+    if target.is_null() {
+        return false;
+    }
+    let key = target as usize;
+    RAW_SINK_HWND.iter().any(|slot| slot.load(Ordering::SeqCst) == key)
+}
+
 unsafe fn sync_raw_slot(slot: &mut RawCaptureSlot, usage: u16, overlay: HWND, want: bool) {
     let sz = std::mem::size_of::<RAWINPUTDEVICE>() as u32;
     unsafe {
@@ -4396,15 +4482,20 @@ unsafe fn sync_raw_slot(slot: &mut RawCaptureSlot, usage: u16, overlay: HWND, wa
             let already_ours = cur.is_some_and(|d| d.hwndTarget == overlay);
             if !already_ours {
                 if let Some(d) = cur {
-                    slot.saved = Some(SavedRid { flags: d.dwFlags, target: d.hwndTarget as usize });
                     subclass_raw_sink(d.hwndTarget, overlay);
+                    // When the current Raw Input sink (e.g. NativeInputRawMouse / VodkaRawMouseInput)
+                    // has been cleanly subclassed by `raw_sink_wndproc`, keep it registered so mods
+                    // like native_input do not detect a stolen RID and fall back to pumping `gw`.
+                    if is_raw_sink_subclassed(d.hwndTarget) {
+                        return;
+                    }
+                    slot.saved = Some(SavedRid { flags: d.dwFlags, target: d.hwndTarget as usize });
                 } else if !slot.active {
                     slot.saved = None;
                 }
                 // Redirect process-wide Raw Input for this HID usage to our overlay window WITHOUT
                 // RIDEV_NOLEGACY so normal WM_MOUSEMOVE / WM_LBUTTONDOWN / WM_CHAR still reach Tekila,
-                // while background HWND_MESSAGE raw-input threads (e.g. VODKA `vodka-raw-mouse`,
-                // TrueKeys, VISE) receive zero WM_INPUT packets while Modern UI is open.
+                // while un-subclassed background HWND_MESSAGE raw-input threads receive zero WM_INPUT.
                 let dev = RAWINPUTDEVICE {
                     usUsagePage: 0x01,
                     usUsage: usage,
@@ -4839,6 +4930,40 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             {
                 0
             }
+            WM_TEKILA_LL_MOUSE if INTERACTIVE.load(Ordering::Relaxed) => {
+                let sub = (wp & 0xFFFF) as u32;
+                let (sx, sy) = unpack_screen_pt(lp);
+                let mut local = POINT { x: sx, y: sy };
+                ScreenToClient(h, &mut local);
+                match sub {
+                    WM_LBUTTONDOWN => {
+                        let mut cr: RECT = std::mem::zeroed();
+                        GetClientRect(h, &mut cr);
+                        if local.x >= 0 && local.x < cr.right && local.y >= 0 && local.y < cr.bottom {
+                            let mut wr: RECT = std::mem::zeroed();
+                            GetWindowRect(h, &mut wr);
+                            crate::dashboard::on_mouse_down(local.x, local.y, sx, sy, wr.left, wr.top);
+                        }
+                        PostMessageW(h, WM_WAKE, 0, 0);
+                    }
+                    WM_LBUTTONUP => {
+                        crate::dashboard::on_mouse_up();
+                        PostMessageW(h, WM_WAKE, 0, 0);
+                    }
+                    WM_MOUSEMOVE => {
+                        if crate::dashboard::on_mouse_move(local.x, local.y, sx, sy) {
+                            PostMessageW(h, WM_WAKE, 0, 0);
+                        }
+                    }
+                    WM_MOUSEWHEEL => {
+                        let delta = ((wp >> 16) & 0xFFFF) as u16 as i16 as i32;
+                        crate::dashboard::on_mouse_wheel(delta);
+                        PostMessageW(h, WM_WAKE, 0, 0);
+                    }
+                    _ => {}
+                }
+                0
+            }
             WM_TEKILA_LL_KEY if INTERACTIVE.load(Ordering::Relaxed) => {
                 let vk = wp as u16;
                 let flags = lp as usize;
@@ -4916,15 +5041,21 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 }
 
 pub fn install() {
-    // Dedicated zero-lock thread for WH_KEYBOARD_LL so rendering / MENU mutex waits in the
-    // overlay thread never trip Windows' 300ms LowLevelHooksTimeout and silently unhook us.
+    // Dedicated zero-lock thread for WH_KEYBOARD_LL + WH_MOUSE_LL so rendering / MENU mutex waits
+    // in the overlay thread never trip Windows' 300ms LowLevelHooksTimeout and silently unhook us.
     let kb_t = std::thread::spawn(|| unsafe {
         let tid = GetCurrentThreadId();
         KB_TID.store(tid, Ordering::SeqCst);
         let inst = GetModuleHandleW(std::ptr::null());
-        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), inst, 0);
-        if hook.is_null() {
+        let khook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), inst, 0);
+        if khook.is_null() {
             log!("menu: keyboard hook not set: menu keys also reach the game");
+        }
+        let mhook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll), inst, 0);
+        if mhook.is_null() {
+            log!("menu: mouse hook not set: menu clicks may also reach the game");
+        }
+        if khook.is_null() && mhook.is_null() {
             KB_TID.store(0, Ordering::SeqCst);
             return;
         }
@@ -4933,7 +5064,12 @@ pub fn install() {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        UnhookWindowsHookEx(hook);
+        if !mhook.is_null() {
+            UnhookWindowsHookEx(mhook);
+        }
+        if !khook.is_null() {
+            UnhookWindowsHookEx(khook);
+        }
         KB_TID.store(0, Ordering::SeqCst);
     });
     *KB_THREAD.lock().unwrap() = Some(kb_t);
@@ -5385,8 +5521,11 @@ mod tests {
         }
     }
 
+    static RAW_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn raw_mouse_capture_diverts_and_restores_message_sink() {
+        let _guard = RAW_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         unsafe {
             let inst = GetModuleHandleW(std::ptr::null());
             let msg_cls = wide("Message");
@@ -5507,5 +5646,70 @@ empty_disp\t
         assert!(should_passthrough_ll_key(0x73, true));  // Alt+F4
         assert!(should_passthrough_ll_key(0x5B, false)); // LWin
         assert!(should_passthrough_ll_key(0x12, false)); // Alt
+        // Screen coordinate packing preserves negative multi-monitor and ultrawide coords exactly.
+        for (x, y) in [(-1920, -400), (0, 0), (3440, 1440), (-1, 1080)] {
+            assert_eq!(unpack_screen_pt(pack_screen_pt(x, y)), (x, y));
+        }
+        assert_eq!(mouse_btn_bit(WM_LBUTTONDOWN), MOUSE_BIT_L);
+        assert_eq!(mouse_btn_bit(WM_LBUTTONUP), MOUSE_BIT_L);
+        assert_eq!(mouse_btn_bit(WM_RBUTTONDOWN), MOUSE_BIT_R);
+        assert_eq!(mouse_btn_bit(WM_MOUSEWHEEL), 0);
+    }
+
+    #[test]
+    fn subclassed_raw_sink_blocks_wm_input_without_stealing_rid() {
+        let _guard = RAW_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        static SINK_WM_INPUT_COUNT: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "system" fn fake_mod_sink_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            if msg == WM_INPUT {
+                SINK_WM_INPUT_COUNT.fetch_add(1, Ordering::SeqCst);
+                return 0;
+            }
+            unsafe { DefWindowProcW(h, msg, wp, lp) }
+        }
+        unsafe {
+            let inst = GetModuleHandleW(std::ptr::null());
+            let cls = wide("TekilaTestNativeInputRawMouse");
+            let wc = WNDCLASSW { lpfnWndProc: Some(fake_mod_sink_proc), hInstance: inst, lpszClassName: cls.as_ptr(), ..std::mem::zeroed() };
+            RegisterClassW(&wc);
+            let sink = CreateWindowExW(0, cls.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), inst, std::ptr::null());
+            assert!(!sink.is_null());
+            let msg_cls = wide("Message");
+            let overlay = CreateWindowExW(0, msg_cls.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), inst, std::ptr::null());
+            assert!(!overlay.is_null());
+
+            let sz = std::mem::size_of::<RAWINPUTDEVICE>() as u32;
+            let orig = RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x02, dwFlags: RIDEV_INPUTSINK, hwndTarget: sink };
+            assert_ne!(RegisterRawInputDevices(&orig, 1, sz), 0);
+
+            sync_raw_input_capture(overlay, true, false);
+            assert!(is_raw_sink_subclassed(sink), "custom raw-input sink must be subclassed");
+            assert_eq!(
+                query_raw_device(0x02).map(|d| d.hwndTarget),
+                Some(sink),
+                "subclassed raw-input sink must keep its RID so input mods do not fall back to the game window"
+            );
+
+            // While Modern UI is interactive, WM_INPUT to the sink MUST be dropped before reaching the mod.
+            SINK_WM_INPUT_COUNT.store(0, Ordering::SeqCst);
+            INTERACTIVE.store(true, Ordering::SeqCst);
+            SendMessageW(sink, WM_INPUT, 0, 0);
+            assert_eq!(SINK_WM_INPUT_COUNT.load(Ordering::SeqCst), 0);
+
+            // When Modern UI is closed, WM_INPUT MUST pass through cleanly to the mod's original WndProc.
+            INTERACTIVE.store(false, Ordering::SeqCst);
+            BLOCK_GRACE_UNTIL.store(0, Ordering::SeqCst);
+            OPEN.store(false, Ordering::SeqCst);
+            SendMessageW(sink, WM_INPUT, 0, 0);
+            assert_eq!(SINK_WM_INPUT_COUNT.load(Ordering::SeqCst), 1);
+
+            sync_raw_input_capture(overlay, false, false);
+            remove_raw_sinks();
+            let rem = RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x02, dwFlags: RIDEV_REMOVE, hwndTarget: std::ptr::null_mut() };
+            let _ = RegisterRawInputDevices(&rem, 1, sz);
+            DestroyWindow(overlay);
+            DestroyWindow(sink);
+            UnregisterClassW(cls.as_ptr(), inst);
+        }
     }
 }
