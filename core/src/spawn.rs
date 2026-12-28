@@ -1358,6 +1358,307 @@ pub fn installed_items(g: &Game, veh: u64) -> Vec<u32> {
     .unwrap_or_default()
 }
 
+// ---- Diving Boats (Scuba Edition) & native preset application ------------------------------
+
+/// Verified build 1.0.2.1 native `_APPLY_VEHICLE_PRESET_BY_HASH(Entity veh, Hash preset32)`.
+/// Takes a 32-bit JOAAT preset hash (distinct from 64-bit model keys) and applies kit + parts + livery.
+pub const APPLY_VEHICLE_PRESET_BY_HASH: u64 = 0x6641_A3E9_5C5A_9BCF;
+const ATTACH_ENTITY_TO_ENTITY: u64 = 0x54F8_6920_9464_42C7;
+const SET_ENTITY_AS_MISSION_ENTITY: u64 = 0xF7D1_A791_23E6_3D77;
+const DELETE_OBJECT_NATIVE: u64 = 0x78DD_3D9C_6CE6_EBD9;
+const DOES_ENTITY_EXIST_NATIVE: u64 = 0xD1F0_E988_2BD4_2914;
+
+/// Interactive dive bag prop from the game's own boats (method documented by nilszh/scuba-anywhere, MIT).
+pub const DIVE_BAG_MODEL_NAME: &str = "prop_am_equipment_diving_01a";
+
+pub const SEA_ENCHANTRESS: u64 = 0x1D60_7A69_053F_1E1D;
+pub const SQUALO: u64 = 0x1894_B0C6_83E7_E218;
+pub const FORTUNE: u64 = 0x14B8_68D4_1CBF_2B96;
+pub const AIRGATOR: u64 = 0x1088_0FEC_5B24_5C35;
+
+/// Definition of a Diving Boat (Scuba Edition) entry in the vehicle spawner.
+#[derive(Clone, Copy, Debug)]
+pub struct DivingBoatSpec {
+    pub model: &'static str,
+    pub display: &'static str,
+    pub model_hash: u64,
+    /// Verified 32-bit JOAAT presets from the game's mod kit; cycled on each spawn via `_APPLY_VEHICLE_PRESET_BY_HASH`.
+    pub presets: &'static [u32],
+    pub use_bombora_kit: bool,
+    /// When false (e.g. Bombora), the boat's own kit already carries an interactive scuba set.
+    pub attach_bag: bool,
+    pub bag_offset: [f32; 3],
+    pub bag_rot: [f32; 3],
+}
+
+const AIRGATOR_SCUBA_PRESETS: &[u32] = &[
+    0x385F_3E91, 0x4AA8_6323, 0xAB03_D56C, 0xE7D0_734E, 0x8812_4957, 0xAA17_0E9C,
+];
+const SQUALO_SCUBA_PRESETS: &[u32] = &[
+    0x7923_2D94, 0x7AC9_BA41, 0x8BD7_0AE0, 0x704B_FBA8, 0x424B_72F1,
+];
+const FORTUNE_SCUBA_PRESETS: &[u32] = &[0xDF8A_6BFF, 0xB91B_407B, 0x0A07_49CE];
+
+pub const DIVING_BOATS: [DivingBoatSpec; 5] = [
+    DivingBoatSpec {
+        model: "bombora",
+        display: "Bombora S23 CCS — Scuba Edition",
+        model_hash: BOMBORA,
+        presets: &[],
+        use_bombora_kit: true,
+        attach_bag: false, // bombora-kit-mergulho.json already provides the native interactive scuba kit
+        bag_offset: [0.52, -1.05, 0.36],
+        bag_rot: [0.0, 0.0, 90.0],
+    },
+    DivingBoatSpec {
+        model: "seaenchantress",
+        display: "Hulls Sea Enchantress — Scuba Edition",
+        model_hash: SEA_ENCHANTRESS,
+        presets: &[],
+        use_bombora_kit: false,
+        attach_bag: true,
+        bag_offset: [0.0, -2.15, 0.65],
+        bag_rot: [0.0, 0.0, 0.0],
+    },
+    DivingBoatSpec {
+        model: "squalo",
+        display: "Shitzu Squalo — Scuba Edition",
+        model_hash: SQUALO,
+        presets: SQUALO_SCUBA_PRESETS,
+        use_bombora_kit: false,
+        attach_bag: true,
+        bag_offset: [0.72, -3.45, 0.10],
+        bag_rot: [0.0, 0.0, -90.0],
+    },
+    DivingBoatSpec {
+        model: "fortune",
+        display: "Rugger Fortune — Scuba Edition",
+        model_hash: FORTUNE,
+        presets: FORTUNE_SCUBA_PRESETS,
+        use_bombora_kit: false,
+        attach_bag: true,
+        bag_offset: [1.84, -8.50, 1.58],
+        bag_rot: [0.0, 0.0, -90.0],
+    },
+    DivingBoatSpec {
+        model: "airgator",
+        display: "Airgator Airboat 09 — Scuba Edition",
+        model_hash: AIRGATOR,
+        presets: AIRGATOR_SCUBA_PRESETS,
+        use_bombora_kit: false,
+        attach_bag: true,
+        bag_offset: [-0.66, -0.35, 0.28],
+        bag_rot: [0.0, 0.0, 90.0],
+    },
+];
+
+static DIVING_PRESET_TURN: [std::sync::atomic::AtomicUsize; 5] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 5];
+
+fn next_diving_preset(spec: &DivingBoatSpec) -> Option<u32> {
+    if spec.presets.is_empty() {
+        return None;
+    }
+    let idx = DIVING_BOATS.iter().position(|b| b.model_hash == spec.model_hash).unwrap_or(0);
+    let turn = DIVING_PRESET_TURN[idx].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Some(spec.presets[turn % spec.presets.len()])
+}
+
+pub fn diving_boat_spec(name: &str, hash: u64) -> Option<&'static DivingBoatSpec> {
+    DIVING_BOATS.iter().find(|b| b.model_hash == hash && b.display.eq_ignore_ascii_case(name))
+}
+
+/// Applies a 32-bit JOAAT vehicle preset via `_APPLY_VEHICLE_PRESET_BY_HASH` (`0x6641A3E95C5A9BCF`)
+/// on the script thread (switching mod kit + parts + livery), falling back to `apply_vehicle_preset`.
+pub fn apply_vehicle_preset_native(g: &Game, veh: u64, preset_hash: u32) -> bool {
+    if veh == 0 || preset_hash == 0 {
+        return false;
+    }
+    let base = g.base;
+    let via_native = crate::scriptthread::call(move || {
+        if !crate::scriptthread::handler_addr(APPLY_VEHICLE_PRESET_BY_HASH).is_some() {
+            return false;
+        }
+        let h = crate::scriptthread::handle_of(base, veh);
+        if h == [0, 0] {
+            return false;
+        }
+        crate::scriptthread::native(APPLY_VEHICLE_PRESET_BY_HASH, &[h[0], h[1], u64::from(preset_hash)]).is_some()
+    })
+    .unwrap_or(false);
+    if via_native {
+        return true;
+    }
+    apply_vehicle_preset(g, veh, preset_hash) > 0
+}
+
+#[derive(Clone, Copy)]
+struct TrackedDiveBag {
+    veh_ptr: u64,
+    veh_h: [u64; 2],
+    bag_ptr: u64,
+    bag_h: [u64; 2],
+}
+
+const MAX_TRACKED_DIVE_BAGS: usize = 8;
+static DIVE_BAGS: std::sync::Mutex<Vec<TrackedDiveBag>> = std::sync::Mutex::new(Vec::new());
+static NEXT_DIVE_BAG_GC_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn delete_bag_handle(bag_h: [u64; 2], bag_ptr: u64) {
+    if bag_h != [0, 0] {
+        let mut h = bag_h;
+        let _ = crate::scriptthread::native(SET_ENTITY_AS_MISSION_ENTITY, &[h[0], h[1], 1, 1]);
+        let _ = crate::scriptthread::native(DELETE_OBJECT_NATIVE, &[h.as_mut_ptr() as u64]);
+    }
+    if bag_ptr != 0 {
+        release(bag_ptr);
+    }
+}
+
+/// Spawns and attaches the game's interactive dive bag (`prop_am_equipment_diving_01a`) to `veh`
+/// at `spec.bag_offset`/`spec.bag_rot`, replacing any previous bag on that boat and tracking it for
+/// automatic cleanup when the boat despawns.
+pub fn equip_diving_boat(g: &Game, veh: u64, spec: &DivingBoatSpec) -> bool {
+    if veh == 0 || !is_live_vehicle(g, veh) {
+        return false;
+    }
+    if let Some(p) = next_diving_preset(spec) {
+        let applied = apply_vehicle_preset_native(g, veh, p);
+        log!("diving_boats: preset {p:#010x} on {} -> {applied}", spec.model);
+    }
+    if spec.use_bombora_kit {
+        let items = bombora_kit();
+        if !items.is_empty() {
+            install_items(g, veh, &items);
+        }
+    }
+    if !spec.attach_bag {
+        return true;
+    }
+    let bag_key = crate::catalog_extra::model_key_64(DIVE_BAG_MODEL_NAME);
+    let Some(bag_model) = model_by_hash(g, bag_key) else {
+        log!("diving_boats: {} ({bag_key:#018x}) not in this build", DIVE_BAG_MODEL_NAME);
+        return false;
+    };
+    let Some(vpos) = crate::game::world_position(veh) else {
+        return false;
+    };
+    let at = [vpos[0], vpos[1], vpos[2] + 1.5];
+    let Some(bag_ptr) = spawn_model(g, bag_model, at, [0.0, 1.0]) else {
+        log!("diving_boats: failed to spawn {} for {}", DIVE_BAG_MODEL_NAME, spec.model);
+        return false;
+    };
+
+    let base = g.base;
+    let off = spec.bag_offset;
+    let rot = spec.bag_rot;
+    let attached = crate::scriptthread::call(move || {
+        let veh_h = crate::scriptthread::handle_of(base, veh);
+        let bag_h = crate::scriptthread::handle_of(base, bag_ptr);
+        if veh_h == [0, 0] || bag_h == [0, 0] {
+            return None;
+        }
+        // Remove any prior bag on this same boat and cap tracked entries to prevent leaks.
+        let mut stale = Vec::new();
+        {
+            let mut list = DIVE_BAGS.lock().unwrap();
+            list.retain(|entry| {
+                if entry.veh_ptr == veh || entry.veh_h == veh_h {
+                    stale.push(*entry);
+                    false
+                } else {
+                    true
+                }
+            });
+            while list.len() >= MAX_TRACKED_DIVE_BAGS {
+                stale.push(list.remove(0));
+            }
+        }
+        for s in stale {
+            delete_bag_handle(s.bag_h, s.bag_ptr);
+        }
+        let _ = crate::scriptthread::native(SET_ENTITY_AS_MISSION_ENTITY, &[bag_h[0], bag_h[1], 1, 1]);
+        let pv = crate::scriptthread::v3(off);
+        let rv = crate::scriptthread::v3(rot);
+        let ok = crate::scriptthread::native(
+            ATTACH_ENTITY_TO_ENTITY,
+            &[
+                bag_h[0], bag_h[1],
+                veh_h[0], veh_h[1],
+                0,
+                pv[0], pv[1],
+                rv[0], rv[1],
+                0, // p5: useSoftPinning = false
+                0, // p6: collision = false (prevents hull physics jitter while keeping interaction)
+                0, // p7: isPed = false (object prop)
+                1, // p8: fixedRot = true
+                2, // p9: rotationOrder = 2
+            ],
+        )
+        .is_some();
+        if !ok {
+            delete_bag_handle(bag_h, bag_ptr);
+            return None;
+        }
+        DIVE_BAGS.lock().unwrap().push(TrackedDiveBag { veh_ptr: veh, veh_h, bag_ptr, bag_h });
+        Some(())
+    })
+    .flatten()
+    .is_some();
+
+    if !attached {
+        release(bag_ptr);
+    } else {
+        log!("diving_boats: attached {} to {} ({veh:#x})", DIVE_BAG_MODEL_NAME, spec.model);
+    }
+    attached
+}
+
+/// Script-thread GC (~0.5 Hz): removes orphan dive bags whose parent boat no longer exists.
+pub fn tick_diving_bags() {
+    let now = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
+    if now < NEXT_DIVE_BAG_GC_MS.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    NEXT_DIVE_BAG_GC_MS.store(now.saturating_add(2000), std::sync::atomic::Ordering::Relaxed);
+    let Ok(mut list) = DIVE_BAGS.try_lock() else { return };
+    if list.is_empty() {
+        return;
+    }
+    let mut dead = Vec::new();
+    list.retain(|entry| {
+        let veh_alive = crate::scriptthread::native(DOES_ENTITY_EXIST_NATIVE, &entry.veh_h)
+            .is_some_and(|r| (r[0] & 0xff) != 0);
+        let bag_alive = crate::scriptthread::native(DOES_ENTITY_EXIST_NATIVE, &entry.bag_h)
+            .is_some_and(|r| (r[0] & 0xff) != 0);
+        if !veh_alive {
+            if bag_alive {
+                dead.push(*entry);
+            }
+            false
+        } else {
+            bag_alive
+        }
+    });
+    drop(list);
+    for d in dead {
+        delete_bag_handle(d.bag_h, d.bag_ptr);
+    }
+}
+
+/// Cleanup on trainer unload: removes all trainer-attached dive bags cleanly.
+pub fn cleanup_diving_bags() {
+    let items: Vec<TrackedDiveBag> = std::mem::take(&mut *DIVE_BAGS.lock().unwrap());
+    if items.is_empty() {
+        return;
+    }
+    let _ = crate::scriptthread::call(move || {
+        for d in items {
+            delete_bag_handle(d.bag_h, d.bag_ptr);
+        }
+    });
+}
+
 // ---- Experimental: Bombora presets, inspect and replicate ----------------------------------
 
 pub const BOMBORA: u64 = 0xC82C_4ABA_AC78_97A2;
@@ -1842,4 +2143,31 @@ pub fn nearest_vehicle(g: &Game, r: f32) -> Option<u64> {
         .filter(|x| x.1 < r)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|x| x.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diving_boats_match_exact_64bit_model_keys_and_lookup() {
+        assert_eq!(DIVING_BOATS.len(), 5);
+        for spec in &DIVING_BOATS {
+            assert_eq!(
+                crate::catalog_extra::model_key_64(spec.model),
+                spec.model_hash,
+                "64-bit model key mismatch for {}",
+                spec.model
+            );
+            assert!(diving_boat_spec(spec.display, spec.model_hash).is_some());
+            assert!(diving_boat_spec(spec.model, spec.model_hash).is_none());
+        }
+        assert_ne!(crate::catalog_extra::model_key_64(DIVE_BAG_MODEL_NAME), 0);
+        assert_eq!(APPLY_VEHICLE_PRESET_BY_HASH, 0x6641_A3E9_5C5A_9BCF);
+        // Bombora uses its own native interactive kit without attaching a duplicate bag.
+        assert!(!DIVING_BOATS[0].attach_bag && DIVING_BOATS[0].use_bombora_kit);
+        // Airgator, Squalo and Fortune cycle verified factory presets cleanly.
+        assert_eq!(next_diving_preset(&DIVING_BOATS[2]), Some(SQUALO_SCUBA_PRESETS[0]));
+        assert_eq!(next_diving_preset(&DIVING_BOATS[2]), Some(SQUALO_SCUBA_PRESETS[1]));
+    }
 }

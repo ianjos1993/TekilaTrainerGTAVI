@@ -141,6 +141,7 @@ pub extern "C" fn ws_stop() {
     esp::remove();
     clear_live_status();
     spawn::cancel();
+    spawn::cleanup_diving_bags();
     spawn::release_all();
     outfit::release_kits();
     scriptthread::remove();

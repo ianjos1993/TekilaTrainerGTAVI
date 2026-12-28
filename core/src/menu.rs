@@ -686,10 +686,10 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-const VEHICLE_CLASSES: [(u8, &str); 26] = [
+const VEHICLE_CLASSES: [(u8, &str); 27] = [
     (0, "Compacts"), (1, "Sedans"), (3, "Coupes"), (6, "Sports"), (5, "Sports classics"), (7, "Super"),
     (4, "Muscle cars"), (2, "SUVs"), (29, "Pickups"), (12, "Vans"), (9, "Off-road"), (8, "Motorcycles"),
-    (13, "Cycles"), (14, "Boats"), (15, "Helicopters"), (16, "Planes"), (18, "Emergency"), (19, "Military"),
+    (13, "Cycles"), (14, "Boats"), (250, "Diving Boats"), (15, "Helicopters"), (16, "Planes"), (18, "Emergency"), (19, "Military"),
     (27, "Armored"), (26, "Weaponized"), (17, "Service"), (20, "Commercial"), (10, "Industrial"),
     (28, "Industrial"), (11, "Utility"), (21, "Trains"),
 ];
@@ -742,10 +742,31 @@ fn load(file: &str, kind: Kind, keep: impl Fn(&str, f32) -> bool) -> Vec<Entry> 
         v.sort_by(|a, b| a.name.cmp(&b.name));
     }
     v.dedup_by(|a, b| a.hash == b.hash);
-    if kind == Kind::Vehicle && let Some(k) = v.iter().position(|e| e.hash == crate::spawn::BOMBORA) {
-        let mut kit = Entry { name: BOMBORA_KIT.into(), display: None, hash: v[k].hash, size: v[k].size, path: v[k].path.clone() };
-        *kit.path.last_mut().unwrap() = BOMBORA_KIT.into();
-        v.insert(k + 1, kit);
+    if kind == Kind::Vehicle {
+        if let Some(k) = v.iter().position(|e| e.hash == crate::spawn::BOMBORA) {
+            let mut kit = Entry { name: BOMBORA_KIT.into(), display: None, hash: v[k].hash, size: v[k].size, path: v[k].path.clone() };
+            *kit.path.last_mut().unwrap() = BOMBORA_KIT.into();
+            v.insert(k + 1, kit);
+        }
+        // Populate the dedicated "Diving Boats" category right after "Boats" using verified 64-bit model keys.
+        let insert_at = v
+            .iter()
+            .position(|e| class_rank(&e.path[0]) > class_rank("Diving Boats"))
+            .unwrap_or(v.len());
+        let diving_entries: Vec<Entry> = crate::spawn::DIVING_BOATS
+            .iter()
+            .map(|spec| {
+                let sz = v.iter().find(|e| e.hash == spec.model_hash).map_or(5.0, |e| e.size);
+                Entry {
+                    name: spec.model.to_string(),
+                    display: Some(spec.display.to_string()),
+                    hash: spec.model_hash,
+                    size: sz,
+                    path: vec!["Diving Boats".into(), spec.model.to_string()],
+                }
+            })
+            .collect();
+        v.splice(insert_at..insert_at, diving_entries);
     }
     if kind == Kind::Vehicle && !display_names.is_empty() {
         let mapped = v.iter().filter(|e| e.display.is_some()).count();
@@ -1104,6 +1125,17 @@ pub(crate) fn spawn_unique(g: &Game, name: &str, hash: u64, size: f32, set: &str
 const BOMBORA_KIT: &str = "Bombora Kit Mergulho";
 
 pub(crate) fn spawn_entry(g: &Game, kind: Kind, name: &str, hash: u64, size: f32) -> String {
+    if kind == Kind::Vehicle && let Some(spec) = crate::spawn::diving_boat_spec(name, hash) {
+        let r = spawn_entry(g, kind, spec.model, hash, size);
+        let v = crate::spawn::LAST_VEHICLE.load(Ordering::Relaxed);
+        if v != 0 {
+            let ok = crate::spawn::equip_diving_boat(g, v, spec);
+            if ok {
+                return format!("{r} (Scuba)");
+            }
+        }
+        return r;
+    }
     if name == BOMBORA_KIT && hash == crate::spawn::BOMBORA {
         let items = crate::spawn::bombora_kit();
         if items.is_empty() {

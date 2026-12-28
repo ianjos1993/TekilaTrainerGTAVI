@@ -30,7 +30,7 @@ const TICK_CANDIDATES: &[(&str, u64)] = &[
     ("DOES_ENTITY_EXIST", 0xD1F0_E988_2BD4_2914),
     ("GET_ENTITY_COORDS", GET_ENTITY_COORDS),
     ("GET_ID_OF_THIS_THREAD", GET_ID_OF_THIS_THREAD),
-    ("GET_VEHICLE_PED_IS_IN", 0xAF35_D0D2_5830_51B0),
+    ("GET_VEHICLE_PED_IS_USING", 0xE5D1_5782_9F6B_52FE),
     ("IS_PED_ON_FOOT", 0x4C80_A64D_FE01_1982),
     ("GET_GAMEPLAY_CAM_COORD", 0xF467_A691_A6AC_DFDF),
     ("IS_WAYPOINT_ACTIVE", IS_WAYPOINT_ACTIVE),
@@ -150,6 +150,7 @@ extern "system" fn on_tick() {
                 crate::character::tick();
                 crate::kextras::tick();
                 crate::sandbox::tick();
+                crate::spawn::tick_diving_bags();
             }
             run_affine();
             crate::people::tick();

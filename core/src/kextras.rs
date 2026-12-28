@@ -42,12 +42,18 @@ const SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT: u64 = 0x16F5_45DA_2066_C11A;
 const SET_RAGDOLL_BLOCKING_FLAGS: u64 = 0x988D_727B_D996_A138;
 const CLEAR_PED_TASKS_IMMEDIATELY: u64 = 0x834C_DF67_555C_B075;
 
-const GET_VEHICLE_PED_IS_IN: u64 = 0xAF35_D0D2_5830_51B0;
+const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D1_5782_9F6B_52FE;
 const GET_PED_IN_VEHICLE_SEAT: u64 = 0x8F49_AC99_44BF_22DD;
 const MODIFY_VEHICLE_TOP_SPEED: u64 = 0x8B35_3295_CA52_6C73;
+const SET_VEHICLE_CHEAT_POWER_INCREASE: u64 = 0xAD41_E5E7_3182_066B;
+const GET_CONTROL_UNBOUND_NORMAL: u64 = 0x13AD_F63A_A47B_2F63;
 const SET_VEHICLE_DOORS_LOCKED: u64 = 0xF8A2_AA26_6908_7595;
 const CLEAR_VEHICLE_IMMOBILIZER_1: u64 = 0xE0EF_4FFB_6A7C_23C7;
 const CLEAR_VEHICLE_IMMOBILIZER_2: u64 = 0xEF71_85CF_3B34_C7C6;
+
+const INPUT_VEH_BRAKE: u64 = 0x6E1F_639B;
+const INPUT_VEH_CAR_BRAKE: u64 = 0xD188_7B3F;
+const INPUT_VEH_HANDBRAKE: u64 = 0x65D2_4C98;
 
 const START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE: u64 = 0x5CE1_AA79_C886_F927;
 const GET_SHAPE_TEST_RESULT: u64 = 0xAEF7_04E2_1217_5383;
@@ -117,8 +123,8 @@ pub fn player_ped() -> Option<[u64; 2]> {
 }
 
 pub fn player_vehicle(ped: [u64; 2]) -> Option<[u64; 2]> {
-    let r = native(GET_VEHICLE_PED_IS_IN, &[ped[0], ped[1], 0])?;
-    (r[0] != 0 || r[1] != 0).then_some([r[0], r[1]])
+    let r = native(GET_VEHICLE_PED_IS_USING, &[ped[0], ped[1], 0])?;
+    (r[0] != 0).then_some([r[0], r[1]])
 }
 
 pub fn entity_coords(e: [u64; 2]) -> Option<[f32; 3]> {
@@ -159,6 +165,72 @@ const VEH_BRAKE_MULTS: [f32; 6] = [1.0, 2.0, 3.0, 5.0, 10.0, 0.0]; // 0.0 = Inst
 
 pub static VEH_POWER_IDX: AtomicUsize = AtomicUsize::new(0);
 const VEH_POWER_PCTS: [f32; 5] = [0.0, 50.0, 100.0, 200.0, 500.0];
+/// Per-frame engine torque multiplier passed to `SET_VEHICLE_CHEAT_POWER_INCREASE` (game adds to 1.0).
+const VEH_POWER_MULTS: [f32; 5] = [1.0, 1.75, 2.5, 4.0, 8.0];
+/// Clamped top-speed bonus (0..=100%) accepted by `MODIFY_VEHICLE_TOP_SPEED` on build 1.0.2.1.
+const VEH_TOP_SPEED_PCTS: [f32; 5] = [0.0, 25.0, 50.0, 75.0, 100.0];
+
+const STOCK_BRAKE_MPS2: f32 = 12.0;
+
+#[derive(Clone, Copy, Default)]
+struct PowerOverrideState {
+    veh: [u64; 2],
+    active: bool,
+    top_speed_pct: i32,
+}
+
+static POWER_STATE: Mutex<PowerOverrideState> = Mutex::new(PowerOverrideState {
+    veh: [0, 0],
+    active: false,
+    top_speed_pct: 0,
+});
+
+/// Computes damped lateral slip velocity when Grip > 1x so cornering feels planted even at city speeds.
+fn compute_grip_velocity(vel: [f32; 3], fwd: [f32; 3], mult: f32, dt: f32) -> Option<[f32; 3]> {
+    if mult <= 1.01 || dt <= 0.0 {
+        return None;
+    }
+    let fn_len = fwd[0].hypot(fwd[1]);
+    if fn_len < 0.05 {
+        return None;
+    }
+    let (fx, fy) = (fwd[0] / fn_len, fwd[1] / fn_len);
+    let ahead = vel[0] * fx + vel[1] * fy;
+    if ahead < 1.5 {
+        return None;
+    }
+    let lat_x = vel[0] - fx * ahead;
+    let lat_y = vel[1] - fy * ahead;
+    let lat_spd = lat_x.hypot(lat_y);
+    if lat_spd < 0.35 {
+        return None;
+    }
+    let damp = ((mult - 1.0) * 1.8 * dt).clamp(0.0, 0.55);
+    Some([vel[0] - lat_x * damp, vel[1] - lat_y * damp, vel[2]])
+}
+
+/// Computes velocity retention factor for Brake Power (`mult == 0.0` => instant stop).
+fn compute_brake_keep(ground: f32, mult: f32, dt: f32) -> f32 {
+    if mult <= 0.0 || ground <= 0.0 {
+        return 0.0;
+    }
+    let dv = (mult - 1.0) * STOCK_BRAKE_MPS2 * dt.clamp(0.0, 0.1);
+    (ground - dv).max(0.0) / ground
+}
+
+fn control_pressed(hash: u64) -> bool {
+    native(GET_CONTROL_UNBOUND_NORMAL, &[0, hash])
+        .map(|r| f32::from_bits(r[0] as u32))
+        .is_some_and(|v| v.is_finite() && v > 0.20)
+}
+
+fn clear_power_override(st: &mut PowerOverrideState) {
+    if (st.active || st.top_speed_pct != 0) && entity_exists(st.veh) {
+        native(SET_VEHICLE_CHEAT_POWER_INCREASE, &[st.veh[0], st.veh[1], f(0.0)]);
+        native(MODIFY_VEHICLE_TOP_SPEED, &[st.veh[0], st.veh[1], f(0.0)]);
+    }
+    *st = PowerOverrideState::default();
+}
 
 pub static WORLD_GRAVITY_IDX: AtomicUsize = AtomicUsize::new(0);
 pub static GHOST_OBSERVER: AtomicBool = AtomicBool::new(false);
@@ -891,7 +963,10 @@ pub fn tick() {
     }
 
     let Some(ped) = player_ped() else { return };
-    let now_ms = native(GET_GAME_TIMER, &[]).map_or(0i32, |r| r[0] as i32);
+    let now_ms = native(GET_GAME_TIMER, &[]).map_or_else(
+        || unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() as i32 },
+        |r| r[0] as i32,
+    );
 
     // 2. Stronger No Ragdoll reinforcement when No Ragdoll toggle (1) is active
     if crate::toggles::is_on(1) {
@@ -1053,9 +1128,10 @@ pub fn tick() {
         }
     }
 
-    // 6. Vehicle Pro physics (Grip downforce, Brake Power, Top Speed, Vehicle Jump top-up, Auto No-Key)
+    // 6. Vehicle Pro physics (Grip downforce + lateral traction, Brake Power, Engine Power / Top Speed, Vehicle Jump, Auto No-Key)
     if let Some(veh) = player_vehicle(ped) {
-        let is_driver = native(GET_PED_IN_VEHICLE_SEAT, &[veh[0], veh[1], u64::MAX]).is_some_and(|r| [r[0], r[1]] == ped);
+        let is_driver = native(GET_PED_IN_VEHICLE_SEAT, &[veh[0], veh[1], u64::from((-1i32) as u32)])
+            .is_some_and(|r| [r[0], r[1]] == ped || (r[0] != 0 && r[0] == ped[0]));
         if is_driver {
             // Vehicle Jump climb top-up
             if let Ok(mut vj) = VJUMP.try_lock() && vj.active {
@@ -1079,7 +1155,7 @@ pub fn tick() {
                 }
             }
 
-            // Grip (downforce)
+            // Grip (responsive downforce + lateral slip damping when not handbraking)
             let g_idx = VEH_GRIP_IDX.load(Ordering::Relaxed) % VEH_GRIP_MULTS.len();
             if g_idx > 0 {
                 let prev = LAST_GRIP_MS.swap(now_ms, Ordering::Relaxed);
@@ -1089,40 +1165,47 @@ pub fn tick() {
                     let in_air = native(IS_ENTITY_IN_AIR, &veh).is_some_and(|r| r[0] & 0xff != 0);
                     let in_water = native(IS_ENTITY_IN_WATER, &veh).is_some_and(|r| r[0] & 0xff != 0);
                     let upright = native(GET_ENTITY_UPRIGHT_VALUE, &veh).map_or(1.0, |r| f32::from_bits(r[0] as u32));
-                    if spd >= 1.0 && !in_air && !in_water && upright >= 0.35 {
-                        let k = (spd / 20.0).min(1.0);
+                    if spd >= 1.5 && !in_air && !in_water && upright >= 0.35 {
+                        let mult = VEH_GRIP_MULTS[g_idx];
+                        let k = (spd / 12.0).min(1.0);
                         let dt = (step as f32 / 1000.0).min(0.1);
-                        let dv = (VEH_GRIP_MULTS[g_idx] - 1.0) * 9.81 * k * k * dt;
+                        let dv = (mult - 1.0) * 11.5 * k * dt;
                         let iv = v3([0.0, 0.0, -dv]);
                         native(APPLY_FORCE_TO_ENTITY_CENTER_OF_MASS, &[veh[0], veh[1], 1, iv[0], iv[1], 0, 1, 1, 0]);
+                        let handbraking = (!crate::dashboard::is_typing() && crate::pressed(0x20))
+                            || control_pressed(INPUT_VEH_HANDBRAKE);
+                        if !handbraking
+                            && let Some(vel) = native(GET_ENTITY_SPEED_VECTOR, &[veh[0], veh[1], 0]).map(|r| to_v3(&r))
+                            && let Some(fwd) = native(GET_ENTITY_FORWARD_VECTOR, &veh).map(|r| to_v3(&r))
+                            && let Some(nv) = compute_grip_velocity(vel, fwd, mult, dt)
+                        {
+                            let vpack = v3(nv);
+                            native(SET_ENTITY_VELOCITY, &[veh[0], veh[1], vpack[0], vpack[1]]);
+                        }
                     }
                 }
             } else {
                 LAST_GRIP_MS.store(-1, Ordering::Relaxed);
             }
 
-            // Brake Power (when pressing S while moving forward)
+            // Brake Power (keyboard S, controller LT, or native brake action while moving forward)
             let b_idx = VEH_BRAKE_IDX.load(Ordering::Relaxed) % VEH_BRAKE_MULTS.len();
             if b_idx > 0 {
                 let prev = LAST_BRAKE_MS.swap(now_ms, Ordering::Relaxed);
                 let step = if prev < 0 { 0 } else { now_ms - prev };
-                if (1..=250).contains(&step) && !crate::dashboard::is_typing() && crate::pressed(0x53) {
+                let braking = (!crate::dashboard::is_typing() && !crate::menu::is_open() && crate::pressed(0x53))
+                    || control_pressed(INPUT_VEH_BRAKE)
+                    || control_pressed(INPUT_VEH_CAR_BRAKE);
+                if (1..=250).contains(&step) && braking {
                     let in_air = native(IS_ENTITY_IN_AIR, &veh).is_some_and(|r| r[0] & 0xff != 0);
-                    let in_water = native(IS_ENTITY_IN_WATER, &veh).is_some_and(|r| r[0] & 0xff != 0);
-                    if !in_air && !in_water
+                    if !in_air
                         && let Some(vel) = native(GET_ENTITY_SPEED_VECTOR, &[veh[0], veh[1], 0]).map(|r| to_v3(&r))
                         && let Some(fwd) = native(GET_ENTITY_FORWARD_VECTOR, &veh).map(|r| to_v3(&r))
                     {
                         let ahead = vel[0] * fwd[0] + vel[1] * fwd[1];
                         let ground = vel[0].hypot(vel[1]);
                         if ahead >= 1.0 && ground >= 1.0 {
-                            let mult = VEH_BRAKE_MULTS[b_idx];
-                            let keep = if mult <= 0.0 {
-                                0.0
-                            } else {
-                                let dv = (mult - 1.0) * 8.0 * (step as f32 / 1000.0).min(0.1);
-                                (ground - dv).max(0.0) / ground
-                            };
+                            let keep = compute_brake_keep(ground, VEH_BRAKE_MULTS[b_idx], step as f32 / 1000.0);
                             let nv = v3([vel[0] * keep, vel[1] * keep, vel[2]]);
                             native(SET_ENTITY_VELOCITY, &[veh[0], veh[1], nv[0], nv[1]]);
                         }
@@ -1132,13 +1215,32 @@ pub fn tick() {
                 LAST_BRAKE_MS.store(-1, Ordering::Relaxed);
             }
 
-            // Slow periodic refresh (2 Hz): Top Speed Boost + Auto No-Key
+            // Engine Power (per-frame torque multiplier) + Top Speed Boost (clamped 0..=100%, clean reset)
+            let p_idx = VEH_POWER_IDX.load(Ordering::Relaxed) % VEH_POWER_PCTS.len();
+            if let Ok(mut pst) = POWER_STATE.try_lock() {
+                if pst.veh != veh && (pst.active || pst.top_speed_pct != 0) {
+                    clear_power_override(&mut pst);
+                }
+                if p_idx > 0 {
+                    pst.veh = veh;
+                    native(SET_VEHICLE_CHEAT_POWER_INCREASE, &[veh[0], veh[1], f(VEH_POWER_MULTS[p_idx] - 1.0)]);
+                    pst.active = true;
+                    let want_top = VEH_TOP_SPEED_PCTS[p_idx].round() as i32;
+                    if pst.top_speed_pct != want_top {
+                        native(MODIFY_VEHICLE_TOP_SPEED, &[veh[0], veh[1], f(VEH_TOP_SPEED_PCTS[p_idx])]);
+                        pst.top_speed_pct = want_top;
+                    }
+                } else if pst.active || pst.top_speed_pct != 0 {
+                    clear_power_override(&mut pst);
+                }
+            }
+
+            // Slow periodic refresh (2 Hz): keep Top Speed applied + Auto No-Key
             let now_u = now_ms.max(0) as u32;
             if now_u.saturating_sub(LAST_SLOW_MS.load(Ordering::Relaxed)) >= 500 {
                 LAST_SLOW_MS.store(now_u, Ordering::Relaxed);
-                let p_idx = VEH_POWER_IDX.load(Ordering::Relaxed) % VEH_POWER_PCTS.len();
                 if p_idx > 0 {
-                    native(MODIFY_VEHICLE_TOP_SPEED, &[veh[0], veh[1], f(VEH_POWER_PCTS[p_idx])]);
+                    native(MODIFY_VEHICLE_TOP_SPEED, &[veh[0], veh[1], f(VEH_TOP_SPEED_PCTS[p_idx])]);
                 }
                 if NO_KEY_AUTO.load(Ordering::Relaxed) {
                     native(SET_VEHICLE_DOORS_LOCKED, &[veh[0], veh[1], 1]);
@@ -1146,7 +1248,15 @@ pub fn tick() {
                     native(CLEAR_VEHICLE_IMMOBILIZER_2, &[veh[0], veh[1], 0]);
                 }
             }
+        } else if let Ok(mut pst) = POWER_STATE.try_lock()
+            && (pst.active || pst.top_speed_pct != 0)
+        {
+            clear_power_override(&mut pst);
         }
+    } else if let Ok(mut pst) = POWER_STATE.try_lock()
+        && (pst.active || pst.top_speed_pct != 0)
+    {
+        clear_power_override(&mut pst);
     }
 }
 
@@ -1172,6 +1282,38 @@ pub fn reset_all() {
     }
     CLEAN_RECORDING.store(false, Ordering::Relaxed);
     crate::scriptthread::call(|| {
+        if let Ok(mut pst) = POWER_STATE.try_lock() {
+            clear_power_override(&mut pst);
+        }
         native(SET_GRAVITY_LEVEL, &[0]);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grip_damps_lateral_slip_without_affecting_straight_line_or_stock() {
+        assert!(compute_grip_velocity([10.0, 5.0, 0.0], [0.0, 1.0, 0.0], 1.0, 0.016).is_none());
+        let damped = compute_grip_velocity([6.0, 20.0, -0.5], [0.0, 1.0, 0.0], 3.0, 0.05)
+            .expect("lateral slip should be damped");
+        assert!(damped[0] < 6.0 && damped[0] > 0.0);
+        assert!((damped[1] - 20.0).abs() < 1e-4);
+        assert!((damped[2] - -0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn brake_keep_scales_with_multiplier_and_stops_on_instant() {
+        assert_eq!(compute_brake_keep(20.0, 0.0, 0.016), 0.0);
+        let k2 = compute_brake_keep(20.0, 2.0, 0.05);
+        let k5 = compute_brake_keep(20.0, 5.0, 0.05);
+        assert!(k2 < 1.0 && k5 < k2 && k5 >= 0.0);
+        assert_eq!(VEH_POWER_MULTS.len(), VEH_POWER_PCTS.len());
+        assert_eq!(VEH_TOP_SPEED_PCTS.len(), VEH_POWER_PCTS.len());
+        assert!(VEH_TOP_SPEED_PCTS.iter().all(|&p| (0.0..=100.0).contains(&p)));
+        assert_eq!(GET_VEHICLE_PED_IS_USING, 0xE5D1_5782_9F6B_52FE);
+        assert_eq!(SET_VEHICLE_CHEAT_POWER_INCREASE, 0xAD41_E5E7_3182_066B);
+        assert_eq!(MODIFY_VEHICLE_TOP_SPEED, 0x8B35_3295_CA52_6C73);
+    }
 }
